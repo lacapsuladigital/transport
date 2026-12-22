@@ -1,46 +1,55 @@
 # Transport · La Cápsula Digital
 
-Aplicación web para una furgoneta y un local. Una URL, dos contraseñas y una sola ruta activa. El servidor guarda las paradas, los lugares y el historial en SQLite. El móvil y el local consultan los cambios cada dos segundos.
+Aplicación de gestión de una furgoneta. Arquitectura actual: **GitHub Pages + Supabase**. No requiere Render, servidor Node, servicio de vídeo externo ni disco persistente de pago. Google Maps Platform se utiliza para mapas y rutas.
 
-## Arranque local
+## Activación
 
-Requiere Node.js 24. No hay dependencias externas de npm.
+### 1. GitHub Pages
 
-1. Copia `.env.example` a `.env`. Genera dos contraseñas largas, aleatorias y distintas para `LOCAL_PASSWORD` y `DRIVER_PASSWORD`. El servidor exige al menos 12 caracteres. Nunca subas el archivo con valores al repositorio público.
-2. Configura los mapas según el apartado siguiente. Puedes probar la gestión de rutas sin claves.
-3. Ejecuta `npm start` y entra en http://localhost:3000. Usa dos perfiles de navegador para probar los dos roles a la vez. Ejecuta `npm test` para comprobar el servidor y el planificador con datos simulados.
+En [Settings → Pages](https://github.com/lacapsuladigital/transport/settings/pages), elige **Deploy from a branch**, rama **main**, carpeta **/docs** y guarda. La dirección prevista es https://lacapsuladigital.github.io/transport/. Comprueba que HTTPS esté activado.
 
-## Google y Waze
+### 2. Supabase
 
-Activa facturación, cuotas y alertas en [Google Cloud](https://console.cloud.google.com/). Utiliza dos claves distintas.
+El proyecto compartido con Llegenda conserva su ID. Transport utiliza un esquema privado `transport_private`, cinco RPC públicas con permisos específicos y la función Edge `transport-route`. La tabla `public.material` y la función `llegenda` mantienen sus nombres y no se migran. El frontend contiene exclusivamente la URL y una clave publicable, nunca una clave de servicio.
 
-| Variable | Uso |
-| --- | --- |
-| MAPS_KEY | Maps JavaScript API. Se entrega al navegador autenticado. Restringir por API y dominios web autorizados. |
-| ROUTES_KEY | Routes API. Solo servidor. Restringir por API e IP de salida fija cuando esté disponible. |
-| BASE_ADDRESS | Dirección completa del local con municipio y país para planificar antes de salir. Opcional. En marcha se usa el GPS. |
+En un proyecto nuevo se instala `supabase/setup.sql` y se despliega `supabase/functions/transport-route` con verificación JWT. En el proyecto compartido, el esquema y la función ya se desplegaron.
 
-La capa de tráfico y el trazado se muestran sobre Google Maps. [Compute Routes](https://developers.google.com/maps/documentation/routes/opt-way) usa TRAFFIC_AWARE y optimiza las paradas intermedias. Con hasta seis pendientes se comparan todos los destinos finales y se elige el menor tiempo estimado, con la distancia como desempate. Desde siete hasta 26 se fija como destino la última pendiente añadida para limitar costes. No se garantiza el óptimo global. No incluye vuelta al local, tiempos de descarga ni restricciones específicas de altura o peso.
+Crea dos usuarios en Authentication → Users → Add user → Create user (correo y contraseña, confirmar correo desde el panel). Añade los dos correos en esta consulta en SQL Editor:
 
-Se recalcula al modificar paradas, iniciar, recibir la primera posición y cada dos minutos durante el viaje con GPS reciente. Cada cálculo puede generar hasta seis peticiones facturables. Al cambiar el orden, la navegación externa ya iniciada no se actualiza sola. [Waze Deep Links](https://developers.google.com/waze/deeplinks) abre cada destino en Waze. No se reciben rutas ni tiempos de Waze para mezclarlos con los de Google.
-
-## Uso
-
-- En el local, crea lugares en **Frecuentados** o añade paradas directamente. Las observaciones de un lugar se copian al viaje y pueden editarse sin alterar su ficha. Se pueden añadir destinos durante el recorrido.
-- En la furgoneta, inicia la ruta y pulsa **Compartir GPS**. El contador suma distancias entre posiciones aceptadas, descarta saltos y reduce el ruido. Es una aproximación. Si faltan muestras durante más de 90 segundos se reinicia la referencia sin sumar ese intervalo.
-- En parado, marca **He llegado** y después **Completar**. El local puede reabrir una parada antes del cierre. Cierra la ruta al terminar y crea la siguiente desde el local. Historial muestra las últimas 50 rutas cerradas.
-- El conductor puede pulsar **Compartir cámara** y detenerla cuando quiera. En el local pulsa **Ver en directo**. Se transmite una secuencia JPEG de hasta cuatro imágenes por segundo, sin audio. El servidor mantiene solo la última en memoria durante unos cuatro segundos. La emisión consume datos incluso sin espectadores. Evita registrar imágenes en proxies o herramientas de diagnóstico.
-- El navegador del teléfono debe permanecer abierto, con pantalla activa y conexión. Al bloquear el móvil o cambiar a Waze o Maps, el sistema puede suspender el GPS y la cámara. No hay sincronización sin conexión. Comprueba el estado antes de continuar.
-
-## Instalación en servidor
-
-Usa un único proceso Node persistente detrás de HTTPS y un disco privado para DATA_DIR. Configura NODE_ENV=production para cookies Secure. Las sesiones duran 12 horas y se pierden al reiniciar. Configura el proxy para permitir peticiones POST de hasta 300 KB sin almacenamiento en caché. No publiques directamente el puerto HTTP. GitHub Pages por sí solo no ejecuta el servidor.
-
-Con Docker, completa las claves y contraseñas en .env y deja PORT y DATA_DIR en sus valores de ejemplo.
-
-```sh
-docker build -t transport .
-docker run -d --name transport --restart unless-stopped --env-file .env -p 127.0.0.1:3000:3000 -v transport-data:/app/data transport
+```sql
+insert into transport_private.members(user_id, role)
+select id, 'local' from auth.users where email = 'CORREO_LOCAL'
+union all
+select id, 'driver' from auth.users where email = 'CORREO_CONDUCTOR'
+on conflict(user_id) do update set role=excluded.role;
+select role,count(*) from transport_private.members group by role;
 ```
 
-Antes de usar datos reales, limita el acceso a personal autorizado, informa al conductor sobre GPS y cámara y define plazos de conservación, copias de seguridad y borrado. Las rutas cerradas conservan los datos de las paradas, kilometraje y horarios, sin la última coordenada GPS. La base no purga automáticamente las rutas antiguas.
+Deben aparecer ambos roles. Solo los usuarios incluidos en esta tabla pueden acceder a Transport. No hace falta cambiar la configuración de autenticación de Llegenda.
+
+### 3. Google Maps
+
+En el proyecto de Google Cloud habilita Maps JavaScript API y Routes API con facturación y límites. Crea dos claves, una restringida a la API de mapas y a la URL de GitHub Pages, y otra restringida a Routes API. Nunca publiques la clave de Routes.
+
+En Supabase → Edge Functions → Secrets añade:
+
+| Secret | Valor |
+| --- | --- |
+| TRANSPORT_MAPS_KEY | Clave de Maps JavaScript API, destinada al navegador |
+| TRANSPORT_ROUTES_KEY | Clave privada de Routes API |
+| TRANSPORT_BASE_ADDRESS | Dirección completa del local (opcional) |
+
+La función obtiene las claves desde Supabase y entrega la clave de navegador únicamente después de verificar la pertenencia a Transport. La dirección del local se utiliza antes de iniciar el viaje. No se requiere clave Waze.
+
+## Funcionamiento
+
+- Ambos perfiles reciben los cambios mediante consultas a Supabase cada tres segundos. Los datos se guardan en Postgres. El perfil del local gestiona las paradas, los frecuentados y el historial; el conductor puede empezar el recorrido, compartir el GPS y marcar las entregas.
+- El GPS se envía hasta una vez cada cinco segundos y el servidor descarta saltos. Los kilómetros recorridos son estimaciones, no odómetro.
+- Google recalcula el itinerario al cambiar las paradas y cada dos minutos durante el viaje, cuando al menos un perfil está conectado. Solo se concede un cálculo simultáneo. Compara hasta seis destinos finales y ordena las paradas intermedias teniendo en cuenta el tráfico. Si hay más de seis, fija la última pendiente para reducir consultas. La optimización no garantiza un óptimo global. Waze abre la navegación por destino; no ofrece un feed público de rutas y tiempos para combinarlo con Google.
+- La cámara se activa desde el móvil, sin audio. El local solicita una vista de cinco minutos. Se envían imágenes JPEG de baja resolución, hasta una por segundo y solo cuando el local solicita verlas, mediante dos canales privados de Supabase Realtime. No se almacenan ni se reproducen imágenes antiguas. La señal puede pausarse cuando no hay conexión. El modo ahorra datos, pero depende de las cuotas y cobertura. No es vídeo de 30 fps.
+- Mantén la web abierta y la pantalla activa en el teléfono: iOS/Android pueden detener GPS y cámara cuando se bloquea el móvil o se cambia de aplicación. Usa los controles en parado.
+- Las sesiones Auth se guardan en la pestaña del navegador. Antes de trabajar con datos reales, informa al conductor, revisa acceso, retención, backups y borrado. El historial conserva hasta 50 rutas en la vista, aunque se guardan todas en base de datos. No hay purga automática.
+
+## Verificaciones
+
+`supabase/test.sql` comprueba permisos, ruta, GPS, historial y autorizaciones de la cámara usando una transacción con rollback (ejecutar solo en una base Transport nueva o de pruebas). `npm test` comprueba el planificador; el frontend está en `docs/`. El servidor Node de la primera versión se conserva en el historial Git, sin ser necesario para la aplicación.

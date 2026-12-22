@@ -4,12 +4,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#122d29">
 <title>Transport · La Cápsula</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="./style.css">
 <body>
 <header><div class="brand"><svg width="37" height="32" viewBox="0 0 42 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><path d="M3 22V5h22v17H13m13-12h7l6 8v5h-3M22 23h6M3 14h12"/><circle cx="9" cy="24" r="4"/><circle cx="32" cy="24" r="4"/></svg>Transport</div>
 <nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Frecuentados</button><button data-tab="history">Historial</button></nav>
 <div id="session" hidden><span id="role"></span><button id="logout">Salir</button></div></header>
-<form id="login" hidden><small>LA CÁPSULA DIGITAL</small><h1>Acceso a Transport</h1><label>Contraseña del local o del conductor<input type="password" autocomplete="current-password" id="password" required></label><button class="primary">Entrar →</button></form>
+<form id="login" hidden><small>LA CÁPSULA DIGITAL</small><h1>Acceso a Transport</h1><label>Correo electrónico<input type="email" autocomplete="username" id="email" required></label><label>Contraseña<input type="password" autocomplete="current-password" id="password" required></label><button class="primary">Entrar →</button></form>
 <main hidden>
 <div class="top"><div><small id="date"></small><h1 id="title"></h1></div><div id="actions"></div></div>
 <section id="route">
@@ -39,5 +39,5 @@
 <button class="primary" id="submit">Guardar</button>
 </form></dialog>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="/app.js"></script>
+<script type="module" src="./app.js"></script>
 </body></html>

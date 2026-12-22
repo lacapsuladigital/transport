@@ -1,0 +1,222 @@
+-- Transport: independent tables, auth membership and RPCs. Existing Llegenda objects are untouched.
+begin;
+create schema if not exists transport_private;
+revoke all on schema transport_private from public, anon, authenticated;
+grant usage on schema transport_private to authenticated, service_role;
+create table if not exists transport_private.members (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  role text not null check (role in ('local','driver'))
+);
+create table if not exists transport_private.state (
+  singleton boolean primary key default true check(singleton),
+  trip jsonb not null,
+  places jsonb not null default '[]',
+  route jsonb,
+  notice text not null default '',
+  claim uuid,
+  attempted_at bigint,
+  anchor jsonb
+);
+create table if not exists transport_private.history (
+  id uuid primary key,
+  trip jsonb not null,
+  closed_at bigint not null
+);
+alter table transport_private.members enable row level security;
+alter table transport_private.state enable row level security;
+alter table transport_private.history enable row level security;
+revoke all on all tables in schema transport_private from public, anon, authenticated;
+create or replace function transport_private.ms() returns bigint
+language sql stable set search_path = '' as $$ select (extract(epoch from statement_timestamp())*1000)::bigint $$;
+create or replace function transport_private.new_trip() returns jsonb
+language sql volatile set search_path = '' as $$
+select jsonb_build_object('id',gen_random_uuid(),'created',transport_private.ms(),'meters',0,'stops','[]'::jsonb)
+$$;
+insert into transport_private.state(trip) values (transport_private.new_trip()) on conflict do nothing;
+
+create or replace function transport_private.member_role() returns text
+language sql security definer stable set search_path = '' as $$
+select role from transport_private.members where user_id=auth.uid()
+$$;
+create or replace function transport_private.require_role() returns text
+language plpgsql security definer stable set search_path = '' as $$
+declare r text:=transport_private.member_role();
+begin
+ if r is null then raise exception 'Sin acceso a Transport' using errcode='42501'; end if;
+ return r;
+end $$;
+create or replace function transport_private.pending(t jsonb) returns jsonb
+language sql immutable set search_path = '' as $$
+select coalesce(jsonb_agg(s),'[]'::jsonb) from jsonb_array_elements(t->'stops') s where not(s?'done')
+$$;
+create or replace function transport_private.record(v jsonb) returns jsonb
+language plpgsql immutable set search_path = '' as $$
+declare k text; val text; result jsonb:='{}';
+begin
+ foreach k in array array['name','address','contact','phone','notes'] loop
+  val:=btrim(coalesce(v->>k,''));
+  if length(val)>500 or (k<>'notes' and val='') then raise exception 'Revisa los campos obligatorios' using errcode='22023'; end if;
+  result:=result||jsonb_build_object(k,val);
+ end loop;
+ return result;
+end $$;
+create or replace function transport_private.read_state() returns jsonb
+language plpgsql security definer stable set search_path = '' as $$
+declare r text:=transport_private.require_role(); rowdata transport_private.state%rowtype;
+begin
+ select * into rowdata from transport_private.state;
+ return jsonb_build_object('role',r,'trip',rowdata.trip,
+   'places',case when r='local' then rowdata.places else '[]'::jsonb end,
+   'route',case when rowdata.attempted_at>transport_private.ms()-300000 then rowdata.route else null end,
+   'notice',rowdata.notice,
+   'routeDue',not(rowdata.trip?'end') and jsonb_array_length(transport_private.pending(rowdata.trip))>0
+    and (rowdata.attempted_at is null or ((rowdata.trip?'start') and rowdata.attempted_at<transport_private.ms()-120000)));
+end $$;
+create or replace function transport_private.read_history() returns jsonb
+language plpgsql security definer stable set search_path = '' as $$
+begin
+ if transport_private.require_role()<>'local' then raise exception 'Sin permiso' using errcode='42501'; end if;
+ return (select coalesce(jsonb_agg(x.trip order by x.closed_at desc),'[]'::jsonb) from
+ (select trip,closed_at from transport_private.history order by closed_at desc limit 50)x);
+end $$;
+create or replace function transport_private.action(v jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+ r text:=transport_private.require_role(); a text:=v->>'action'; nowms bigint:=transport_private.ms();
+ d transport_private.state%rowtype; i int; p jsonb; s jsonb; pt jsonb; arr jsonb; idx text[];
+ lat double precision; lng double precision; acc double precision; dist double precision; h double precision; elapsed double precision;
+ reset_route boolean:=true;
+begin
+ if a is null or (r<>'local' and a not in ('start','arrive','done','gps','pause','finish')) then raise exception 'Sin permiso' using errcode='42501'; end if;
+ select * into d from transport_private.state for update;
+ if a in ('place','removePlace') then
+  select (ord-1)::int into i from jsonb_array_elements(d.places) with ordinality as x(item,ord) where item->>'id'=v->>'id';
+  if a='removePlace' then
+   if i is null then raise exception 'Lugar inexistente'; end if;
+   d.places:=d.places-i;
+  elsif coalesce(v->>'id','')<>'' then
+   if i is null then raise exception 'Lugar inexistente'; end if;
+   d.places:=jsonb_set(d.places,array[i::text],transport_private.record(v)||jsonb_build_object('id',v->>'id'));
+  else
+   if jsonb_array_length(d.places)>=1000 then raise exception 'Límite de 1000 frecuentados'; end if;
+   d.places:=d.places||jsonb_build_array(transport_private.record(v)||jsonb_build_object('id',gen_random_uuid()));
+  end if;
+  update transport_private.state set places=d.places;
+  return '{}'::jsonb;
+ end if;
+ if v->>'trip' is distinct from d.trip->>'id' then raise exception 'La ruta ha cambiado. Actualiza la página.'; end if;
+ if a='new' then
+  if not(d.trip?'end') then raise exception 'Cierra la ruta actual'; end if;
+  update transport_private.state set trip=transport_private.new_trip(),route=null,claim=null,attempted_at=null,anchor=null,notice='';
+  return '{}'::jsonb;
+ end if;
+ if d.trip?'end' then raise exception 'Ruta cerrada'; end if;
+ arr:=d.trip->'stops';
+ select (ord-1)::int,item into i,s from jsonb_array_elements(arr) with ordinality as x(item,ord) where item->>'id'=v->>'id';
+ idx:=array['stops',i::text];
+ case a
+ when 'add' then
+  if jsonb_array_length(transport_private.pending(d.trip))>=26 then raise exception 'Máximo de 26 paradas pendientes'; end if;
+  if jsonb_array_length(arr)>=200 then raise exception 'Máximo de 200 paradas por ruta'; end if;
+  d.trip:=jsonb_set(d.trip,'{stops}',arr||jsonb_build_array(transport_private.record(v)||jsonb_build_object('id',gen_random_uuid(),'created',nowms)));
+ when 'edit' then
+  if i is null or s?'done' then raise exception 'Parada no editable'; end if;
+  d.trip:=jsonb_set(d.trip,idx,s||transport_private.record(v));
+ when 'remove' then
+  if i is null or s?'done' or s?'arrived' then raise exception 'Parada no eliminable'; end if;
+  d.trip:=jsonb_set(d.trip,'{stops}',arr-i);
+ when 'start' then
+  if not(d.trip?'start') then d.trip:=d.trip||jsonb_build_object('start',nowms); else reset_route:=false; end if;
+ when 'arrive' then
+  if not(d.trip?'start') or i is null or s?'done' then raise exception 'Parada no disponible'; end if;
+  if not(s?'arrived') then d.trip:=jsonb_set(d.trip,idx,s||jsonb_build_object('arrived',nowms)); end if;
+  reset_route:=false;
+ when 'done' then
+  if not(d.trip?'start') or i is null or s?'done' then raise exception 'Parada no disponible'; end if;
+  d.trip:=jsonb_set(d.trip,idx,s||jsonb_build_object('arrived',coalesce((s->>'arrived')::bigint,nowms),'done',nowms,'meters',d.trip->'meters'));
+ when 'undo' then
+  if i is null or not(s?'done') then raise exception 'Parada no completada'; end if;
+  d.trip:=jsonb_set(d.trip,idx,s-'done'-'arrived'-'meters');
+ when 'finish' then
+  if not(d.trip?'start') or jsonb_array_length(transport_private.pending(d.trip))>0 then raise exception 'Hay paradas pendientes o la ruta no ha comenzado'; end if;
+  d.trip:=(d.trip-'position')||jsonb_build_object('end',nowms);
+  d.anchor:=null;
+  insert into transport_private.history values ((d.trip->>'id')::uuid,d.trip,nowms) on conflict do nothing;
+ when 'pause' then
+  if r<>'driver' then raise exception 'Solo el conductor puede compartir GPS' using errcode='42501'; end if;
+  d.trip:=d.trip-'position'; d.anchor:=null;
+ when 'gps' then
+  if r<>'driver' or not(d.trip?'start') then raise exception 'GPS no autorizado' using errcode='42501'; end if;
+  lat:=(v->>'lat')::double precision; lng:=(v->>'lng')::double precision; acc:=(v->>'accuracy')::double precision;
+  if lat is null or lng is null or acc is null or not(lat between -90 and 90 and lng between -180 and 180 and acc between 0 and 60) then raise exception 'GPS impreciso'; end if;
+  p:=d.trip->'position';
+  if p is not null and nowms-(p->>'at')::bigint<2000 then return '{}'::jsonb; end if;
+  pt:=jsonb_build_object('lat',lat,'lng',lng,'accuracy',acc,'at',nowms);
+  reset_route:=p is null or nowms-(p->>'at')::bigint>90000;
+  if d.anchor is null or nowms-(d.anchor->>'at')::bigint>90000 then d.anchor:=pt; end if;
+  h:=power(sin(radians(lat-(d.anchor->>'lat')::double precision)/2),2)+cos(radians(lat))*cos(radians((d.anchor->>'lat')::double precision))*power(sin(radians(lng-(d.anchor->>'lng')::double precision)/2),2);
+  dist:=12742000*asin(sqrt(least(1,greatest(0,h))));
+  elapsed:=(nowms-(d.anchor->>'at')::bigint)/1000.0;
+  if dist>=greatest(10,acc,(d.anchor->>'accuracy')::double precision) and dist<55*elapsed+15 then
+   d.trip:=d.trip||jsonb_build_object('meters',(d.trip->>'meters')::double precision+dist); d.anchor:=pt;
+  end if;
+  d.trip:=d.trip||jsonb_build_object('position',pt);
+ else raise exception 'Acción desconocida';
+ end case;
+ if reset_route then d.route:=null;d.claim:=null;d.attempted_at:=null;d.notice:=''; end if;
+ update transport_private.state set trip=d.trip,route=d.route,claim=d.claim,attempted_at=d.attempted_at,anchor=d.anchor,notice=d.notice;
+ return '{}'::jsonb;
+end $$;
+
+-- Route claims prevent duplicate Google requests from two simultaneously connected devices.
+create or replace function transport_private.claim_route() returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare r text:=transport_private.require_role(); d transport_private.state%rowtype; token uuid; nowms bigint:=transport_private.ms(); pending jsonb;
+begin
+ select * into d from transport_private.state for update;
+ pending:=transport_private.pending(d.trip);
+ if d.trip?'end' or jsonb_array_length(pending)=0 or (d.attempted_at is not null and (not(d.trip?'start') or d.attempted_at>nowms-120000)) then return null; end if;
+ token:=gen_random_uuid();
+ update transport_private.state set claim=token,attempted_at=nowms,notice='Calculando con tráfico…';
+ return jsonb_build_object('claim',token,'trip',d.trip,'stops',pending);
+end $$;
+create or replace function transport_private.route_result(token uuid, result jsonb, message text) returns boolean
+language plpgsql security invoker set search_path = '' as $$
+begin
+ update transport_private.state set route=result,notice=left(coalesce(message,''),250),claim=null where claim=token;
+ return found;
+end $$;
+grant select,update on transport_private.state to service_role;
+
+-- Exposed invoker wrappers; all privileged logic remains inside the non-exposed schema.
+create or replace function public.transport_state() returns jsonb language sql security invoker stable set search_path='' as $$select transport_private.read_state()$$;
+create or replace function public.transport_history() returns jsonb language sql security invoker stable set search_path='' as $$select transport_private.read_history()$$;
+create or replace function public.transport_action(v jsonb) returns jsonb language sql security invoker set search_path='' as $$select transport_private.action(v)$$;
+create or replace function public.transport_claim_route() returns jsonb language sql security invoker set search_path='' as $$select transport_private.claim_route()$$;
+create or replace function public.transport_route_result(token uuid,result jsonb,message text) returns boolean language sql security invoker set search_path='' as $$select transport_private.route_result(token,result,message)$$;
+
+create or replace function transport_private.camera_allowed(topic text, writing boolean) returns boolean
+language sql stable security definer set search_path='' as $$
+select coalesce((
+ select (case role when 'driver' then topic='transport-camera:'||(s.trip->>'id')||case when writing then ':frames' else ':requests' end
+                   when 'local' then topic='transport-camera:'||(s.trip->>'id')||case when writing then ':requests' else ':frames' end end)
+ from transport_private.members m cross join transport_private.state s
+ where m.user_id=auth.uid() and s.trip?'start' and not(s.trip?'end')
+),false)
+$$;
+revoke execute on all functions in schema transport_private from public,anon,authenticated;
+grant execute on function transport_private.read_state(),transport_private.read_history(),transport_private.action(jsonb),transport_private.claim_route(),transport_private.camera_allowed(text,boolean) to authenticated;
+grant execute on function transport_private.route_result(uuid,jsonb,text) to service_role;
+revoke execute on function public.transport_state(),public.transport_history(),public.transport_action(jsonb),public.transport_claim_route(),public.transport_route_result(uuid,jsonb,text) from public,anon,authenticated;
+grant execute on function public.transport_state(),public.transport_history(),public.transport_action(jsonb),public.transport_claim_route() to authenticated;
+grant execute on function public.transport_route_result(uuid,jsonb,text) to service_role;
+drop policy if exists transport_camera_receive on realtime.messages;
+create policy transport_camera_receive on realtime.messages for select to authenticated using (extension='broadcast' and (select transport_private.camera_allowed(realtime.topic(),false)));
+drop policy if exists transport_camera_send on realtime.messages;
+create policy transport_camera_send on realtime.messages for insert to authenticated with check (extension='broadcast' and (select transport_private.camera_allowed(realtime.topic(),true)));
+-- Restrictive guards ensure other apps' permissive policies cannot grant Transport camera access.
+drop policy if exists transport_camera_receive_guard on realtime.messages;
+create policy transport_camera_receive_guard on realtime.messages as restrictive for select to authenticated using (coalesce(realtime.topic(),'') not like 'transport-camera:%' or (extension='broadcast' and (select transport_private.camera_allowed(realtime.topic(),false))));
+drop policy if exists transport_camera_send_guard on realtime.messages;
+create policy transport_camera_send_guard on realtime.messages as restrictive for insert to authenticated with check (coalesce(realtime.topic(),'') not like 'transport-camera:%' or (extension='broadcast' and (select transport_private.camera_allowed(realtime.topic(),true))));
+commit;

@@ -1,7 +1,6 @@
 {
-  "name":"transport",
-  "private":true,
-  "type":"module",
-  "engines":{"node":">=24"},
-  "scripts":{"start":"node --env-file-if-exists=.env server.js","test":"node --test"}
+  "name": "transport",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test"}
 }

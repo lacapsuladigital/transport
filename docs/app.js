@@ -1,3 +1,4 @@
+import {api,signedIn,clearSession,CameraChannel} from './backend.js'
 const $=s=>document.querySelector(s)
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const clock=t=>new Date(t).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})
@@ -13,14 +14,11 @@ function notify(message){
   clearTimeout(toastTimer)
   toastTimer=setTimeout(()=>$('#toast').hidden=true,4000)
 }
-async function api(url,data){
-  const res=await fetch('/'+url,data===undefined?{}:{method:'POST',headers:{'X-Transport':'1'},body:JSON.stringify(data)})
-  const result=await res.json()
-  if(res.status===401&&state){stopMedia();location.reload()}
-  if(!res.ok)throw Error(result.error)
-  return result
-}
+let calculating=false,lastCalc=0,syncing=false,mapsKey=null,configLoading=false
 async function sync(){
+  if(syncing)return
+  if(!signedIn()){$('#login').hidden=false;return}
+  syncing=true
   const n=++latest
   try{
     const next=await api('state')
@@ -28,24 +26,36 @@ async function sync(){
     if(state&&next.trip.id!==state.trip.id){stopMedia();$('dialog').close()}
     if(state&&!local&&next.trip.stops.some(s=>!state.trip.stops.some(old=>old.id===s.id)))notify('El local ha añadido una parada')
     state=next
+    if(mapsKey)state.maps=mapsKey
+    if(mapsKey===null&&!configLoading){
+      configLoading=true
+      api('config').then(c=>{mapsKey=c.maps||'';if(state&&mapsKey){state.maps=mapsKey;render()}}).catch(()=>{}).finally(()=>configLoading=false)
+    }
     local=state.role==='local'
     $('#login').hidden=true
     $('main').hidden=$('#session').hidden=false
     $('#tabs').hidden=!local
     $('#role').textContent=local?'Local':'Conductor'
     render()
+    if(next.routeDue&&!calculating&&Date.now()-lastCalc>8000){
+      calculating=true;lastCalc=Date.now()
+      api('calculate').catch(e=>notify(e.message)).finally(()=>calculating=false)
+    }
   }catch(e){
-    if(!state)$('#login').hidden=false
+    if(!signedIn()||[401,403].includes(e.status)){
+      stopMedia();clearSession();state=null;$('main').hidden=$('#session').hidden=$('#tabs').hidden=true
+      $('#login').hidden=false
+    }else if(!state)$('#login').hidden=false
     else $('#role').textContent='Sin conexión'
     if(e.message!=='Inicia sesión')notify(e.message)
-  }
+  }finally{syncing=false}
 }
 $('#login').onsubmit=async e=>{
   e.preventDefault()
-  try{await api('login',{password:$('#password').value});$('#password').value='';await sync()}
+  try{await api('login',{email:$('#email').value,password:$('#password').value});$('#password').value='';await sync()}
   catch(e){notify(e.message)}
 }
-$('#logout').onclick=async()=>{stopMedia();await api('logout',{});location.reload()}
+$('#logout').onclick=async()=>{stopMedia();await api('logout',{}).catch(()=>{});location.reload()}
 const action=(action,data={})=>api('action',{trip:state.trip.id,...data,action})
 const btn=(a,t,id='',cls='')=>'<button class="'+cls+'" data-act="'+a+'" data-id="'+id+'">'+t+'</button>'
 function details(s){
@@ -69,7 +79,7 @@ function html(sel,value){
   if(el.dataset.render!==value){el.innerHTML=value;el.dataset.render=value}
 }
 function render(){
-  const {trip:t,route:r,places,live}=state
+  const {trip:t,route:r,places}=state
   if(t.end)stopMedia()
   for(const name of ['route','history','places'])$('#'+name).hidden=name!==tab
   document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab))
@@ -104,11 +114,10 @@ function render(){
   html('#list',[...todo,...done].map((s,i)=>stopRow(s,i)).join('')||'<div class="empty">'+(local?'Añade la primera parada o elige un lugar de Frecuentados.':'Esperando paradas del local.')+'</div>')
   $('#info').textContent=[state.notice,r?'Google · '+duration(r.seconds*1000)+' de conducción con tráfico, sin contar las entregas. '+(todo.length>6?'Última parada fija.':''):'',!local?'Mantén esta pantalla abierta para compartir el GPS y la cámara. Usa los controles solo en parado.':''].filter(Boolean).join(' ')
   $('#camera').hidden=!t.start||!!t.end
-  $('#toggle').textContent=local?(viewing?'Cerrar vídeo':live?'Ver en directo':'Sin emisión'):(stream?'Detener emisión':'Compartir cámara')
-  $('#toggle').disabled=local&&!live&&!viewing
+  $('#toggle').textContent=local?(viewing?'Cerrar vídeo':'Ver en directo'):(stream?'Detener emisión':'Compartir cámara')
+  $('#toggle').disabled=false
   $('#toggle').classList.toggle('danger',!!stream)
-  $('#camnote').textContent=stream?'Emitiendo al local · sin audio':local&&!live?'El conductor puede activar la cámara desde su móvil.':''
-  if(!live&&local)hideFeed()
+  $('#camnote').textContent=stream?(Date.now()-requestedAt<16000?'Emitiendo al local · sin audio':'Cámara preparada · esperando al local'):local?(viewing?'Vista en directo · '+(Date.now()-frameAt<5000?'recibiendo imágenes':'esperando emisión'):'El conductor debe activar la cámara desde su móvil.'):''
   if(state.maps)draw()
 }
 $('#search').oninput=render
@@ -168,7 +177,7 @@ let last=0
 function startGPS(){
   if(!navigator.geolocation)throw Error('GPS no disponible. Usa HTTPS.')
   watch=navigator.geolocation.watchPosition(({coords})=>{
-    if(Date.now()-last<3000)return
+    if(Date.now()-last<5000)return
     last=Date.now()
     const {latitude:lat,longitude:lng,accuracy}=coords
     action('gps',{lat,lng,accuracy}).catch(e=>notify(e.message))
@@ -190,7 +199,7 @@ function draw(){
       draw()
     }
     script.src='https://maps.googleapis.com/maps/api/js?loading=async&libraries=geometry&callback=initMap&key='+encodeURIComponent(state.maps)
-    script.onerror=()=>notify('No se pudo cargar Google Maps')
+    script.onerror=()=>{loading=false;notify('No se pudo cargar Google Maps')}
     document.head.append(script)
     return
   }
@@ -213,58 +222,56 @@ function draw(){
 }
 
 const video=$('video'),canvas=document.createElement('canvas'),feed=$('#feed')
-let sending=false,receiving=false
-const upload=blob=>fetch('/camera',{method:'POST',headers:{'X-Transport':'1','X-Trip':state.trip.id},body:blob,signal:AbortSignal.timeout(5000)})
-function hideFeed(){
-  viewing=false;feed.hidden=true
-  URL.revokeObjectURL(feed.src);feed.removeAttribute('src')
-}
+let channel,requestedAt=0,frameAt=0,startedView=0,lastRequest=0
 function stopCamera(){
-  if(stream){
-    stream.getTracks().forEach(t=>t.stop());stream=null
-    video.srcObject=null;video.hidden=true
-    upload(new Blob()).catch(()=>{})
-  }
-  hideFeed()
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.hidden=true}
+  channel?.stop();channel=null;viewing=false;requestedAt=frameAt=0
+  feed.hidden=true;feed.removeAttribute('src')
 }
 function stopMedia(){stopGPS();stopCamera()}
+function joinCamera(){
+  channel?.stop()
+  channel=new CameraChannel(state.trip.id,state.role,(event,payload)=>{
+    if(!local&&stream&&event==='view')requestedAt=Date.now()
+    if(local&&viewing&&event==='frame'&&typeof payload?.jpg==='string'&&payload.jpg.startsWith('data:image/jpeg;base64,')&&payload.jpg.length<45000){
+      feed.src=payload.jpg;feed.hidden=false;frameAt=Date.now()
+    }
+  },ready=>{
+    if(ready&&viewing){channel.send('view',{});lastRequest=Date.now()}
+    if(!ready){requestedAt=0;feed.hidden=true;frameAt=0}
+  })
+}
 $('#toggle').onclick=async()=>{
   try{
-    if(local)viewing=!viewing
-    if(local&&!viewing||stream)stopCamera()
-    else if(!local){
+    if(viewing||stream){stopCamera();render();return}
+    if(local){viewing=true;startedView=Date.now()}
+    else{
       if(!navigator.mediaDevices)throw Error('Cámara no disponible. Usa HTTPS.')
-      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640}},audio:false})
+      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:480}},audio:false})
       video.srcObject=stream;video.hidden=false
       stream.getVideoTracks()[0].onended=()=>{stopCamera();render()}
       await video.play()
     }
-    render()
+    joinCamera();render()
   }catch(e){stopCamera();notify(e.message)}
 }
-setInterval(async()=>{
-  if(stream&&video.videoWidth&&!sending){
-    sending=true
-    try{
-      canvas.width=Math.min(640,video.videoWidth)
-      canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth)
-      canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
-      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.58))
-      if(stream&&!(await upload(blob)).ok)throw Error()
-    }catch{stopCamera();notify('Emisión interrumpida');render()}
-    finally{sending=false}
+setInterval(()=>{
+  if(!state)return
+  if(viewing){
+    if(Date.now()-startedView>=5*60000){stopCamera();render();notify('Vista en directo cerrada tras 5 minutos para ahorrar datos');return}
+    if(Date.now()-lastRequest>=8000){channel?.send('view',{});lastRequest=Date.now()}
+    if(Date.now()-frameAt>5000){feed.hidden=true;feed.removeAttribute('src')}
   }
-  if(viewing&&!receiving){
-    receiving=true
-    try{
-      const res=await fetch('/camera',{signal:AbortSignal.timeout(4000)})
-      if(res.status!==200)throw Error()
-      const blob=await res.blob()
-      if(viewing){URL.revokeObjectURL(feed.src);feed.src=URL.createObjectURL(blob);feed.hidden=false}
-    }catch{hideFeed()}
-    finally{receiving=false}
+  if(stream&&video.videoWidth&&Date.now()-requestedAt<16000){
+    // One small JPEG per second, only while the local is actively viewing.
+    canvas.width=Math.min(360,video.videoWidth)
+    canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth)
+    canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
+    let jpg=canvas.toDataURL('image/jpeg',.45)
+    if(jpg.length>24000)jpg=canvas.toDataURL('image/jpeg',.26)
+    if(jpg.length<=32000)channel?.send('frame',{jpg})
   }
-},250)
+},1000)
 window.addEventListener('pagehide',stopMedia)
 await sync()
-setInterval(()=>{if(state)sync()},2000)
+setInterval(()=>{if(signedIn())sync()},3000)
