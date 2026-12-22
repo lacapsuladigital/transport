@@ -13,7 +13,7 @@ async function request(path,data,token){
   if(!URL||!KEY)throw Error('Configura Supabase a docs/config.js')
   const res=await fetch(URL+path,{
     method:'POST',headers:{apikey:KEY,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
-    body:JSON.stringify(data),signal:AbortSignal.timeout(18000)
+    body:JSON.stringify(data),signal:AbortSignal.timeout(path.includes("/functions/v1/transport-route")&&data?.action==="calculate"?42000:18000)
   })
   let result
   try{result=await res.json()}catch{result={}}

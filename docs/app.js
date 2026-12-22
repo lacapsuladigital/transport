@@ -1,11 +1,14 @@
 import {addressFields,addressKeys,formatAddress} from './address.js'
 import {orderedStops,routeMatches,buildLeg,locate,formatDistance,maneuverIcon} from './navigation.js'
+import {scheduleFields,validateSchedule,scheduleLabel,appointmentEnd,todayMadrid} from './schedule.js?v=horaris-3'
 import {effectiveMode} from './mode.js'
 import {api,signedIn,clearSession,CameraChannel} from './backend.js'
 const $=s=>document.querySelector(s)
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const clock=t=>new Date(t).toLocaleTimeString('ca-ES',{hour:'2-digit',minute:'2-digit'})
-const day=t=>new Date(t).toLocaleDateString('ca-ES',{weekday:'long',day:'numeric',month:'long'})
+const clock=t=>new Date(t).toLocaleTimeString('ca-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})
+const day=t=>new Date(t).toLocaleDateString('ca-ES',{timeZone:'Europe/Madrid',weekday:'long',day:'numeric',month:'long'})
+const etaClock=t=>todayMadrid(t)===todayMadrid()?clock(t):new Date(t).toLocaleDateString('ca-ES',{timeZone:'Europe/Madrid',day:'numeric',month:'short'})+' '+clock(t)
+const mins=s=>Math.ceil(s/60)+' min'
 const duration=ms=>Math.floor(ms/3600000)+' h '+Math.floor(ms/60000%60)+' min'
 const km=m=>(m/1000).toFixed(2).replace('.',',')+' km'
 let state,local,tab='route',watch=null,stream,viewing=false,latest=0,toastTimer,modeChanging=false
@@ -21,6 +24,7 @@ function notify(message){
   clearTimeout(toastTimer)
   toastTimer=setTimeout(()=>$('#toast').hidden=true,4000)
 }
+let departureValue=null
 let calculating=false,lastCalc=0,syncing=false,mapsKey=null,configLoading=false
 async function sync(){
   if(syncing)return
@@ -32,7 +36,7 @@ async function sync(){
     if(n!==latest)return
     if(state&&next.trip.id!==state.trip.id){stopMedia();$('dialog').close()}
     if(state&&!local&&next.trip.id===state.trip.id){
-      const fingerprint=t=>JSON.stringify(t.stops.filter(s=>!s.done).map(s=>[s.id,s.address,s.name]))
+      const fingerprint=t=>JSON.stringify(t.stops.filter(s=>!s.done).map(s=>[s.id,s.address,s.name,s.task,s.scheduleKind,s.timeFrom,s.timeTo,s.timeFrom2,s.timeTo2,s.scheduleDate,s.serviceMinutes]))
       if(fingerprint(next.trip)!==fingerprint(state.trip)){
         const added=next.trip.stops.some(s=>!state.trip.stops.some(old=>old.id===s.id))
         notify(added?'El local ha afegit una parada · actualitzant la ruta':'Parades actualitzades · recalculant la ruta')
@@ -99,20 +103,28 @@ $('#mode').onchange=async e=>{
 const action=(action,data={})=>api('action',{trip:state.trip.id,...data,action})
 const btn=(a,t,id='',cls='')=>'<button class="'+cls+'" data-act="'+a+'" data-id="'+id+'">'+t+'</button>'
 function details(s){
-  return '<h3>'+esc(s.name)+'</h3><p>'+esc(s.address)+'</p><p>'+esc(s.contact)+' · <a class="phone" href="tel:'+s.phone.replace(/[^+0-9]/g,'')+'">'+esc(s.phone)+'</a></p>'+(s.notes?'<div class="note">'+esc(s.notes)+'</div>':'')
+  const schedule=scheduleLabel(s)
+  return '<h3>'+esc(s.name)+'</h3>'+(schedule?'<div class="schedule-chip">'+esc(schedule)+'</div>':'')+'<p>'+esc(s.address)+'</p><p>'+esc(s.contact)+' · <a class="phone" href="tel:'+s.phone.replace(/[^+0-9]/g,'')+'">'+esc(s.phone)+'</a></p>'+(s.notes?'<div class="note">'+esc(s.notes)+'</div>':'')
+}
+function legStatus(leg){
+  if(!leg)return ''
+  if(leg.scheduleStatus==='late')return '<span class="time-badge late">⚠ Fora d’horari · '+mins(leg.lateSeconds)+'</span>'
+  if(leg.waitSeconds>0)return '<span class="time-badge waiting">Espera '+mins(leg.waitSeconds)+' · servei '+esc(etaClock(leg.eta))+'</span>'
+  if(leg.scheduleStatus==='on-time')return '<span class="time-badge on-time">Dins l’horari</span>'
+  return ''
 }
 function stopRow(s,i,old=false){
   const t=state.trip
   const addr=encodeURIComponent(s.address)
   const leg=!old&&routeMatches(t,state.route)&&state.route.legs.find(l=>l.id===s.id)
-  const timing=s.done?'✓ '+clock(s.arrived)+' – '+clock(s.done)+' · '+km(s.meters)+' acumulats':s.arrived?'Arribada · '+clock(s.arrived):leg?'Prevista · '+clock(leg.eta):'Pendent'
+  const timing=s.done?'✓ '+clock(s.arrived)+' – '+clock(s.done)+' · '+km(s.meters)+' acumulats':s.arrived?'Arribada · '+clock(s.arrived):leg?'Arribada prevista · '+etaClock(leg.arrivalAt??leg.eta):'Pendent'
   let buttons=''
   if(!s.done){
     if(t.start)buttons+=s.arrived?btn('done','✓ Completa',s.id,'primary'):btn('arrive','He arribat',s.id,'primary')
     if(local)buttons+='<a rel="noreferrer" target="_blank" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+addr+'">Google Maps ↗</a><a rel="noreferrer" target="_blank" href="https://www.waze.com/ul?'+(leg?'ll='+leg.lat+','+leg.lng:'q='+addr)+'&navigate=yes&utm_source=transport">Waze ↗</a>'
     if(local)buttons+=btn('edit','Edita',s.id)+(!s.arrived?btn('remove','Treu',s.id):'')
   }else if(local&&!old&&!t.end)buttons=btn('undo','Reobre',s.id)
-  return '<div class="row '+(!s.done&&!i?'next':'')+'"><span class="num">'+(s.done?'✓':i+1)+'</span><div class="content"><small>'+timing+'</small>'+details(s)+'<div class="buttons">'+buttons+'</div></div></div>'
+  return '<div class="row '+(!s.done&&!i?'next':'')+'"><span class="num">'+(s.done?'✓':i+1)+'</span><div class="content"><small>'+timing+'</small>'+details(s)+(!s.done&&!s.arrived?legStatus(leg):'')+'<div class="buttons">'+buttons+'</div></div></div>'
 }
 function html(sel,value){
   const el=$(sel)
@@ -133,6 +145,9 @@ function render(){
     html('#cards',places.filter(s=>Object.values(s).join(' ').toLowerCase().includes(q)).map(s=>'<article class="content">'+details(s)+'<div class="buttons">'+(!t.end?btn('use','＋ Afegeix a la ruta',s.id,'primary'):'')+btn('place','Edita',s.id)+btn('removePlace','Elimina',s.id)+'</div></article>').join('')||'<p>No hi ha llocs per mostrar.</p>')
     return
   }
+  $('#departure-plan').hidden=!local||!!t.start||!!t.end
+  const departureKey=t.id+':'+(t.plannedStart||'')
+  if(departureValue!==departureKey){departureValue=departureKey;$('#planned-start').value=t.plannedStart||''}
   const done=t.stops.filter(s=>s.done).sort((a,b)=>a.done-b.done)
   const todo=orderedStops(t.stops,r)
   document.body.classList.toggle('driver',!local)
@@ -149,11 +164,13 @@ function render(){
   const pos=!local&&gpsFix?gpsFix:t.position,age=pos?Math.floor((Date.now()-pos.at)/1000):0
   $('#gps').textContent=pos?(age<30?'GPS · fa '+age+' s':'Últim senyal · '+clock(pos.at)):'GPS inactiu'
   $('#gps').classList.toggle('live',!!pos&&age<30)
-  const metrics=[['Recorreguts · GPS',km(t.meters)],['Temps de ruta',t.start?duration((t.end||Date.now())-t.start):'—'],['Per recórrer',r?km(r.meters):'—'],['Última arribada',r?.legs.length?clock(r.legs.at(-1).eta):t.end?clock(t.end):'—']]
+  const metrics=[['Recorreguts · GPS',km(t.meters)],['Temps de ruta',t.start?duration((t.end||Date.now())-t.start):'—'],['Per recórrer',r?km(r.meters):'—'],['Fi prevista',r?.legs.length?etaClock(r.finishAt||r.legs.at(-1).eta):t.end?clock(t.end):'—']]
   html('#metrics',metrics.map(([k,v])=>'<div>'+k+'<strong>'+v+'</strong></div>').join(''))
+  $('#schedule-alert').hidden=!r?.conflicts
+  if(r?.conflicts)$('#schedule-alert').textContent='⚠ '+r.conflicts+' '+(r.conflicts===1?'parada no encaixa':'parades no encaixen')+' dins l’horari previst. Revisa les franges marcades.'
   $('#count').textContent=done.length+' de '+t.stops.length+' completades'
   html('#list',[...todo,...done].map((s,i)=>stopRow(s,i)).join('')||'<div class="empty">'+(local?'Afegeix la primera parada o tria un lloc habitual.':'Esperant parades del local.')+'</div>')
-  $('#info').textContent=[translate(state.notice),!state.maps&&mapsKey===''?'Cal configurar TRANSPORT_MAPS_KEY per veure el mapa.':'',r?'Google · '+duration(r.seconds*1000)+' de conducció amb trànsit, sense comptar els lliuraments. '+(todo.length>6?'Última parada fixa.':''):'',!local?'Mantén la pantalla oberta. Utilitza els controls només amb el vehicle aturat.':''].filter(Boolean).join(' ')
+  $('#info').textContent=[translate(state.notice),!state.maps&&mapsKey===''?'Cal configurar TRANSPORT_MAPS_KEY per veure el mapa.':'',r?'Google · '+(!t.start&&r.departureAt?'Sortida '+etaClock(r.departureAt)+' · ':'')+duration(r.seconds*1000)+' de conducció amb trànsit'+(r.serviceSeconds?' · '+mins(r.serviceSeconds)+' de servei':'')+(r.waitSeconds?' · '+mins(r.waitSeconds)+' d’espera':'')+(!t.start&&r.generatedAt?' · Previsió calculada '+etaClock(r.generatedAt):'')+'.':'',!local?'Mantén la pantalla oberta. Utilitza els controls només amb el vehicle aturat.':''].filter(Boolean).join(' ')
   $('#camera').hidden=!t.start||!!t.end
   $('#toggle').textContent=local?(viewing?'Tanca el vídeo':'En directe'):(stream?'Atura l’emissió':'Comparteix la càmera')
   $('#toggle').disabled=false
@@ -164,40 +181,64 @@ function render(){
 }
 $('#search').oninput=render
 const form=$('#edit')
+let editingPlace=false
+function refreshSchedule(){
+  const kind=form.elements.scheduleKind.value,appointment=kind==='appointment',opening=kind==='opening'
+  $('#appointment-fields').hidden=!appointment
+  $('#opening-fields').hidden=!opening
+  $('#schedule-date').hidden=editingPlace
+  for(const name of ['appointmentStart','scheduleDate','openingFrom','openingTo','openingFrom2','openingTo2']){
+    const el=form.elements[name],active=name==='appointmentStart'?appointment:name==='scheduleDate'?appointment&&!editingPlace:opening
+    el.disabled=!active;el.required=active&&!name.endsWith('2')
+  }
+  form.elements.serviceMinutes.max=appointment?30:180
+  $('#appointment-end').textContent=appointmentEnd(form.elements.appointmentStart.value)||'—'
+}
+function fillSchedule(s,copy=false){
+  const values=scheduleFields(s,editingPlace,copy)
+  if(!editingPlace&&(!s||copy||!s.scheduleDate)&&state.trip.plannedStart&&!state.trip.start)values.scheduleDate=state.trip.plannedStart.slice(0,10)
+  for(const [k,v] of Object.entries(values))form.elements[k].value=v
+  refreshSchedule()
+}
+form.elements.scheduleKind.addEventListener('change',refreshSchedule)
+form.elements.appointmentStart.addEventListener('input',refreshSchedule)
 function previewAddress(){
   const address=formatAddress(Object.fromEntries(new FormData(form)))
   $('#address-preview').hidden=!address
   $('#address-preview').textContent=address
 }
-const fill=s=>{
+const fill=(s,copy=false)=>{
   const {fields,legacy}=addressFields(s)
   for(const k of ['name','phone','contact','notes'])form.elements[k].value=s?.[k]||''
   for(const k of addressKeys)form.elements[k].value=fields[k]
   $('#legacy-address').hidden=!legacy
   $('#legacy-address').textContent=legacy?'Adreça anterior: '+legacy+'. Revisa els camps abans de desar.':''
+  fillSchedule(s,copy)
   previewAddress()
 }
 form.addEventListener('input',previewAddress)
-$('#pick').onchange=e=>fill(state.places.find(p=>p.id===e.target.value))
+$('#pick').onchange=e=>fill(state.places.find(p=>p.id===e.target.value),true)
 $('#close').onclick=()=>$('dialog').close()
 function editor(a,id){
   form.reset()
   const place=a==='place',add=a==='add'||a==='use'
+  editingPlace=place
   $('#heading').textContent=place?(id?'Edita el lloc':'Nou lloc'):add?'Afegeix una parada':'Edita la parada'
   $('#chooser').hidden=!add||!state.places.length
   $('#pick').innerHTML='<option value="">Lloc nou</option>'+state.places.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')
   $('#remember').hidden=place
   if(a==='use')$('#pick').value=id
-  fill(id?(a==='edit'?state.trip.stops:state.places).find(p=>p.id===id):null)
+  fill(id?(a==='edit'?state.trip.stops:state.places).find(p=>p.id===id):null,add)
   $('dialog').showModal()
   form.onsubmit=async e=>{
     e.preventDefault()
     const data=Object.fromEntries(new FormData(form))
     data.address=formatAddress(data)
     if(!data.address){notify('Revisa l’adreça i el codi postal de 5 dígits');return}
+    try{Object.assign(data,validateSchedule(data,place))}catch(error){notify(error.message);return}
     $('#submit').disabled=true
     try{
-      if(!place&&$('#star').checked){await action('place',data);$('#star').checked=false}
+      if(!place&&$('#star').checked){await action('place',{...data,scheduleDate:''});$('#star').checked=false}
       await action(add?'add':a,{...data,id:add?'':id})
       $('dialog').close()
       if(add)tab='route'
@@ -231,6 +272,7 @@ document.onclick=async e=>{
     }
     if(a==='follow'){followGPS=!followGPS;draw();renderNavigation(routeMatches(state.trip,state.route)?state.route:null,orderedStops(state.trip.stops,state.route));return}
     if(a==='voice'){toggleVoice();return}
+    if(a==='plan_start'){await action(a,{plannedStart:$('#planned-start').value});await sync();return}
     if(a==='gps'){
       if(watch===null)startGPS()
       else{stopGPS();await action('pause',{device})}
@@ -329,6 +371,8 @@ function renderNavigation(r,todo){
   $('#mode').disabled=modeChanging||restricted
   $('#logout').disabled=restricted
   const next=todo.find(s=>s.arrived)||todo[0],leg=r?.legs[0]
+  const targetLeg=r?.legs.find(l=>l.id===next?.id)
+  const waitingHere=next?.arrived&&targetLeg?.eta>Date.now()&&targetLeg.waitSeconds>0
   $('#map-title').textContent=driver?'Navegació GPS':'Furgoneta'
   $('#nav-views').hidden=!driver||!!t.end
   $('#nav-map').setAttribute('aria-pressed',String(!stepsView))
@@ -347,7 +391,7 @@ function renderNavigation(r,todo){
   navResult=null
   if(!next){instruction='No hi ha parades pendents';icon='✓'}
   else if(!t.start){instruction='Ruta preparada · inicia el trajecte'}
-  else if(next.arrived){instruction='A la parada · completa el lliurament';icon='◎'}
+  else if(next.arrived){instruction=waitingHere?'Espera fins a les '+etaClock(targetLeg.eta):'A la parada · completa el servei';icon='◎'}
   else if(watch===null){instruction='Activa el GPS per navegar';warning=true}
   else if(!fix){instruction='Esperant un senyal GPS precís';warning=true}
   else if(!r||!leg){instruction='Calculant la ruta amb trànsit…';warning=true}
@@ -373,17 +417,16 @@ function renderNavigation(r,todo){
       }
     }else{instruction='Segueix la ruta marcada al mapa';warning=true}
   }
-  $('#nav-status').textContent=!next?'No hi ha parades pendents':next.arrived?'A la parada':!t.start?'Ruta preparada':watch===null?'Activa el GPS per navegar':!fix?'Senyal GPS imprecís o absent':!r?'Calculant la ruta amb trànsit…':navResult?.offRoute?'Fora de ruta · actualitzant el recorregut…':'Ruta actualitzada · '+todo.length+' parades pendents'
+  $('#nav-status').textContent=!next?'No hi ha parades pendents':next.arrived?(waitingHere?'Espera fins a les '+etaClock(targetLeg.eta):'A la parada'):!t.start?'Ruta preparada':watch===null?'Activa el GPS per navegar':!fix?'Senyal GPS imprecís o absent':!r?'Calculant la ruta amb trànsit…':navResult?.offRoute?'Fora de ruta · actualitzant el recorregut…':'Ruta actualitzada · '+todo.length+' parades pendents'
   $('#maneuver-icon').textContent=icon
   $('#maneuver-distance').textContent=meters
   $('#maneuver-instruction').textContent=instruction
   $('#nav-guidance').classList.toggle('warning',warning)
   if(next){
-    const targetLeg=r?.legs.find(l=>l.id===next.id)
     const remaining=stepsView&&navResult&&!navResult.offRoute&&leg?.id===next.id?navResult.remaining:targetLeg?.meters
-    const eta=targetLeg?'Arribada prevista '+clock(targetLeg.eta):'Esperant el càlcul de ruta'
+    const eta=targetLeg?'Arribada prevista '+etaClock(targetLeg.arrivalAt??targetLeg.eta):'Esperant el càlcul de ruta'
     const progress=remaining!==undefined?' · '+formatDistance(remaining):''
-    html('#nav-destination','<small>Propera parada</small>'+details(next)+'<div class="eta">'+eta+progress+'</div><div class="buttons">'+(t.start&&!t.end?(next.arrived?btn('done','✓ Completa el lliurament',next.id,'primary'):btn('arrive','He arribat',next.id,'primary')):'')+'</div>')
+    html('#nav-destination','<small>Propera parada</small>'+details(next)+'<div class="eta">'+eta+progress+'</div>'+(!next.arrived||waitingHere?legStatus(targetLeg):'')+'<div class="buttons">'+(t.start&&!t.end?(next.arrived?btn('done','✓ Completa la parada',next.id,'primary'):btn('arrive','He arribat',next.id,'primary')):'')+'</div>')
   }
 }
 

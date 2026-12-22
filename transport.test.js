@@ -132,3 +132,88 @@ test('Routes API demana instruccions, geometria i català',async()=>{
   assert.equal(r.legs[0].meters,1000)
   assert.ok(r.generatedAt)
 })
+
+import {localTimestamp,localDate,timing,scheduleRoute} from './supabase/functions/transport-route/schedule.js'
+import {appointmentEnd,validateSchedule,scheduleFields} from './docs/schedule.js'
+const dec='2026-12-22'
+const at=t=>localTimestamp(dec,t)
+const delivery={id:'delivery',address:'Delivery',task:'delivery',scheduleKind:'appointment',scheduleDate:dec,timeFrom:'09:30',timeTo:'10:00',serviceMinutes:5}
+const shop={id:'shop',address:'Shop',task:'pickup',scheduleKind:'opening',timeFrom:'10:00',timeTo:'13:00',timeFrom2:'15:00',timeTo2:'19:00',serviceMinutes:5}
+function mockRoutes(travel,calls=[]){
+  return async(url,params)=>{
+    const data=JSON.parse(params.body),addresses=data.intermediates.map(p=>p.address).concat(data.destination.address)
+    calls.push(addresses)
+    let prev='Base'
+    const legs=addresses.map((address,i)=>{
+      const seconds=travel(prev,address);prev=address
+      return {duration:seconds+'s',distanceMeters:seconds*10,startLocation:{latLng:{latitude:41+i*.01,longitude:2}},endLocation:{latLng:{latitude:41+(i+1)*.01,longitude:2}},steps:[]}
+    })
+    return Response.json({routes:[{duration:legs.reduce((s,l)=>s+parseFloat(l.duration),0)+'s',distanceMeters:legs.reduce((s,l)=>s+l.distanceMeters,0),legs,polyline:{encodedPolyline:'xyz'},optimizedIntermediateWaypointIndex:data.intermediates.map((_,i)=>i)}]})
+  }
+}
+test('Horaris: es prioritza el lliurament 09:30–10:00 davant del local que obre a les 10, encara que sigui més lluny',async()=>{
+  const calls=[]
+  const result=await plan({address:'Base'},[shop,delivery],'mock',mockRoutes((a,b)=>a==='Base'&&b==='Delivery'?1200:a==='Base'?300:600,calls),at('09:15'))
+  assert.deepEqual(result.legs.map(l=>l.id),['delivery','shop'])
+  assert.equal(result.legs[0].eta,at('09:35'))
+  assert.equal(result.legs[1].arrivalAt,at('09:50'))
+  assert.equal(result.legs[1].eta,at('10:00'))
+  assert.equal(result.waitSeconds,600)
+  assert.equal(result.conflicts,0)
+  assert.equal(result.finishAt,at('10:05'))
+  assert.equal(calls.length,2)
+})
+test('Horaris: la pausa del migdia obliga a esperar la reobertura i es compta el temps de servei',()=>{
+  const early=timing(shop,at('13:05'),dec)
+  assert.equal(early.eta,at('15:00'));assert.equal(early.waitSeconds,6900)
+  const close=timing(shop,at('12:58'),dec)
+  assert.equal(close.eta,at('15:00'))
+  const missed=timing(delivery,at('09:58'),dec)
+  assert.equal(missed.scheduleStatus,'late');assert.equal(missed.lateSeconds,180)
+  assert.equal(timing(shop,at('19:10'),dec).scheduleStatus,'late')
+})
+test('Horaris: conserva el dia concertat i la zona horària de Madrid, hivern i estiu',()=>{
+  assert.equal(new Date(at('09:30')).toISOString(),'2026-12-22T08:30:00.000Z')
+  assert.equal(new Date(localTimestamp('2026-07-22','09:30')).toISOString(),'2026-07-22T07:30:00.000Z')
+  assert.equal(localDate(at('23:30')),dec)
+  assert.equal(timing(delivery,localTimestamp('2026-12-23','09:00'),'2026-12-23').scheduleStatus,'late')
+  assert.equal(new Date(localTimestamp(dec,'24:00')).toISOString(),'2026-12-22T23:00:00.000Z')
+})
+test('Horaris: si cap ordre és compatible, marca el conflicte en lloc de fingir una hora viable',async()=>{
+  const result=await plan({address:'Base'},[delivery,shop],'mock',mockRoutes(()=>600),at('10:15'))
+  assert.equal(result.conflicts,1)
+  assert.ok(result.legs.find(l=>l.id==='delivery').lateSeconds>0)
+})
+test('Horaris: amb diverses parades, proposa itineraris horaris i limita les consultes a sis',async()=>{
+  const flexible=['A','B','C'].map(id=>({id,address:id,task:'other',scheduleKind:'flexible',serviceMinutes:5}))
+  const calls=[]
+  const result=await plan({address:'Base'},[shop,...flexible,delivery],'mock',mockRoutes(()=>600,calls),at('09:10'))
+  assert.ok(calls.length<=6)
+  assert.equal(result.conflicts,0)
+  assert.ok(result.legs.findIndex(l=>l.id==='delivery')<result.legs.findIndex(l=>l.id==='shop'))
+  assert.equal(result.legs.length,5)
+})
+test('Formulari: franja de 30 minuts, dues franges no solapades i data nova quan es reutilitza una fitxa',()=>{
+  assert.equal(appointmentEnd('09:30'),'10:00')
+  assert.equal(appointmentEnd('23:30'),'24:00')
+  const data={task:'pickup',scheduleKind:'appointment',appointmentStart:'09:30',scheduleDate:dec,serviceMinutes:'5'}
+  assert.equal(validateSchedule(data).timeTo,'10:00')
+  assert.equal(validateSchedule(data,true).scheduleDate,'')
+  assert.throws(()=>validateSchedule({...data,serviceMinutes:'31'}))
+  assert.throws(()=>validateSchedule({...data,scheduleDate:''}))
+  assert.throws(()=>validateSchedule({task:'other',scheduleKind:'opening',openingFrom:'09:00',openingTo:'13:00',openingFrom2:'12:00',openingTo2:'18:00',serviceMinutes:5}))
+  const copied=scheduleFields({...delivery,scheduleDate:'2000-01-01'},false,true)
+  assert.notEqual(copied.scheduleDate,'2000-01-01')
+  assert.equal(copied.appointmentStart,'09:30')
+})
+test('Sortida prevista: Google rep la data futura i els horaris empren el dia de sortida',async()=>{
+  const departure=Date.now()+86400000
+  const date=localDate(departure)
+  const nextStop={...delivery,scheduleDate:date}
+  let requested
+  const mock=mockRoutes(()=>600)
+  const result=await plan({address:'Base'},[nextStop],'mock',async(url,params)=>{requested=JSON.parse(params.body);return mock(url,params)},departure)
+  assert.equal(requested.departureTime,new Date(departure).toISOString())
+  assert.equal(result.departureAt,departure)
+  assert.ok(result.legs[0].eta>=departure)
+})

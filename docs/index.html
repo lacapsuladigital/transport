@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#c4470d">
 <title>Transport · La Cápsula</title>
-<link rel="stylesheet" href="./style.css?v=nav-2">
+<link rel="stylesheet" href="./style.css?v=horaris-3">
 <body>
 <header><div class="brand"><svg width="37" height="32" viewBox="0 0 42 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><path d="M3 22V5h22v17H13m13-12h7l6 8v5h-3M22 23h6M3 14h12"/><circle cx="9" cy="24" r="4"/><circle cx="32" cy="24" r="4"/></svg>Transport</div>
 <nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Llocs habituals</button><button data-tab="history">Historial</button></nav>
@@ -13,7 +13,8 @@
 <main hidden>
 <div class="top"><div><small id="date"></small><h1 id="title"></h1></div><div id="actions"></div></div>
 <section id="route">
-<div id="metrics"></div>
+<div id="departure-plan" hidden><label>Sortida prevista <input type="datetime-local" id="planned-start" aria-label="Sortida prevista"></label><button data-act="plan_start">Desa i recalcula</button><small>En blanc: sortida ara</small></div>
+<div id="metrics"></div><div id="schedule-alert" role="status" hidden></div>
 <div class="grid">
 <article><div class="bar"><h2>Parades</h2><span id="count"></span></div><div id="list"></div></article>
 <aside>
@@ -52,10 +53,26 @@
 <p id="address-preview" class="address-preview" hidden></p>
 </fieldset>
 <div class="pair"><label>Contacte<input name="contact" required maxlength="120"></label><label>Telèfon<input name="phone" type="tel" required maxlength="50"></label></div>
+<fieldset class="schedule-fields">
+<legend>Horari i servei</legend>
+<label>Tipus de parada<select name="task"><option value="delivery">Lliurament</option><option value="pickup">Recollida</option><option value="other">Compra / gestió</option></select></label>
+<label>Disponibilitat<select name="scheduleKind" id="schedule-kind"><option value="flexible">Sense hora fixada</option><option value="appointment">Franja concertada de 30 min</option><option value="opening">Horari d’obertura del local</option></select></label>
+<div id="appointment-fields" hidden>
+<label id="schedule-date">Dia del servei<input type="date" name="scheduleDate"></label>
+<div class="pair"><label>Hora d’inici<input type="time" name="appointmentStart" step="60" value="09:00"></label><label>Fins a<output id="appointment-end">09:30</output></label></div>
+<p class="schedule-hint">Es reserva una franja de 30 minuts a partir de l’hora indicada.</p>
+</div>
+<div id="opening-fields" hidden>
+<div class="pair"><label>Obertura<input type="time" name="openingFrom" value="09:00"></label><label>Tancament<input type="time" name="openingTo" value="18:00"></label></div>
+<p class="schedule-hint">Segon horari opcional (per exemple, si tanca al migdia).</p>
+<div class="pair"><label>Reobertura<input type="time" name="openingFrom2"></label><label>Tancament<input type="time" name="openingTo2"></label></div>
+</div>
+<label>Temps estimat a la parada (min)<input type="number" name="serviceMinutes" min="0" max="180" step="1" value="5" required></label>
+</fieldset>
 <label>Observacions<textarea name="notes" rows="3" maxlength="500" placeholder="Deixar el material a recepció"></textarea></label>
 <label id="remember"><input type="checkbox" id="star"> Desa també als llocs habituals</label>
 <button class="primary" id="submit">Desa</button>
 </form></dialog>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="./app.js?v=nav-2"></script>
+<script type="module" src="./app.js?v=horaris-3"></script>
 </body></html>

@@ -1,41 +1,72 @@
+import {scheduleRoute,compareSchedule,candidateOrders} from './schedule.js'
 const coordinate=location=>location?.latLng?{lat:location.latLng.latitude,lng:location.latLng.longitude}:null;
-// Google only optimizes intermediate waypoints. Compare candidate endpoints too.
-export async function plan(origin, stops, key, request = fetch) {
-  const candidates = stops.length <= 6 ? stops : [stops.at(-1)]
-  const results = await Promise.allSettled(candidates.map(async end => {
-    const middle = stops.filter(s => s !== end)
-    const point = ({address}) => ({address})
-    const res = await request('https://routes.googleapis.com/directions/v2:computeRoutes', {
-      method:'POST', signal:AbortSignal.timeout(12000),
-      headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,
-        'X-Goog-FieldMask':'routes.duration,routes.distanceMeters,routes.legs.duration,routes.legs.distanceMeters,routes.legs.endLocation,routes.legs.steps.distanceMeters,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.startLocation,routes.legs.steps.endLocation,routes.polyline.encodedPolyline,routes.optimizedIntermediateWaypointIndex'},
-      body:JSON.stringify({origin,destination:point(end),intermediates:middle.map(point),
-        travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',optimizeWaypointOrder:middle.length>1,regionCode:'ES',languageCode:'ca',polylineQuality:'HIGH_QUALITY'})
-    })
-    if (!res.ok) throw Error('Google Routes HTTP '+res.status)
-    const [r] = (await res.json()).routes || []
-    const order = middle.length>1 ? r.optimizedIntermediateWaypointIndex.map(i=>middle[i]) : middle
-    order.push(end)
-    if (r.legs.length!==order.length) throw Error('Tramos incompletos')
-    let time = Date.now()
-    const legs = r.legs.map((leg,i)=>{
-      time += parseFloat(leg.duration||0)*1000
-      const {latitude:lat,longitude:lng}=leg.endLocation.latLng
-      return {id:order[i].id,eta:time,lat,lng,meters:leg.distanceMeters||0,
-        seconds:parseFloat(leg.duration||0),steps:(leg.steps||[]).map(step=>({
-          meters:step.distanceMeters||0,line:step.polyline?.encodedPolyline||'',
-          start:coordinate(step.startLocation),end:coordinate(step.endLocation),
-          instruction:step.navigationInstruction?.instructions||'',
-          maneuver:step.navigationInstruction?.maneuver||'STRAIGHT'
-        }))}
-    })
-    return {legs, seconds:parseFloat(r.duration||0),meters:r.distanceMeters||0,line:r.polyline.encodedPolyline,generatedAt:Date.now()}
-  }))
-  const valid = results.filter(x=>x.status==='fulfilled').map(x=>x.value)
-  if (!valid.length) throw results[0].reason
-  return {...valid.sort((a,b)=>a.seconds-b.seconds||a.meters-b.meters)[0],partial:valid.length<candidates.length}
+const endpoint='https://routes.googleapis.com/directions/v2:computeRoutes'
+async function route(origin,order,key,request,optimize=false,departure=Date.now()){
+  const point=({address})=>({address}),end=order.at(-1),middle=order.slice(0,-1)
+  const res=await request(endpoint,{
+    method:'POST',signal:AbortSignal.timeout(12000),
+    headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,
+      'X-Goog-FieldMask':'routes.duration,routes.distanceMeters,routes.legs.duration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation,routes.legs.steps.distanceMeters,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.startLocation,routes.legs.steps.endLocation,routes.polyline.encodedPolyline,routes.optimizedIntermediateWaypointIndex'},
+    body:JSON.stringify({origin,destination:point(end),intermediates:middle.map(point),travelMode:'DRIVE',
+      routingPreference:'TRAFFIC_AWARE',...(departure>Date.now()+60000?{departureTime:new Date(departure).toISOString()}:{}),optimizeWaypointOrder:optimize&&middle.length>1,regionCode:'ES',languageCode:'ca',polylineQuality:'HIGH_QUALITY'})
+  })
+  if(!res.ok)throw Error('Google Routes HTTP '+res.status)
+  const [r]=(await res.json()).routes||[]
+  if(!r||r.legs?.length!==order.length)throw Error('Trams incomplets')
+  const ordered=optimize&&middle.length>1?r.optimizedIntermediateWaypointIndex.map(i=>middle[i]).concat(end):order
+  if(ordered.length!==r.legs.length||new Set(ordered.map(s=>s.id)).size!==order.length)throw Error('Ordre no vàlid')
+  const legs=r.legs.map((leg,i)=>{
+    const {latitude:lat,longitude:lng}=leg.endLocation.latLng
+    return {id:ordered[i].id,lat,lng,meters:leg.distanceMeters||0,seconds:parseFloat(leg.duration||0),
+      steps:(leg.steps||[]).map(step=>({
+        meters:step.distanceMeters||0,line:step.polyline?.encodedPolyline||'',
+        start:coordinate(step.startLocation),end:coordinate(step.endLocation),
+        instruction:step.navigationInstruction?.instructions||'',maneuver:step.navigationInstruction?.maneuver||'STRAIGHT'
+      }))}
+  })
+  return {legs,seconds:parseFloat(r.duration||0),meters:r.distanceMeters||0,line:r.polyline.encodedPolyline,start:coordinate(r.legs[0]?.startLocation)}
 }
-
+function permutations(stops){
+  if(stops.length<=1)return [stops]
+  return stops.flatMap((s,i)=>permutations(stops.filter((_,j)=>i!==j)).map(p=>[s,...p]))
+}
+const respectsArrived=(order,stops)=>{
+  const count=stops.filter(s=>s.arrived).length
+  return order.slice(0,count).every(s=>s.arrived)
+}
+// Up to six Compute Routes requests per calculation (same maximum as before).
+// No additional Google routing API, matrix SKU, or service is required.
+export async function plan(origin,stops,key,request=fetch,departure=Date.now()){
+  if(!stops.length)throw Error('Sense parades')
+  const scheduled=stops.some(s=>['appointment','opening'].includes(s.scheduleKind)||s.arrived)
+  const valid=[];let attempted=0,failed=0
+  async function evaluate(orders,optimize){
+    attempted+=orders.length
+    const results=await Promise.allSettled(orders.map(order=>route(origin,order,key,request,optimize,departure)))
+    for(const r of results)if(r.status==='fulfilled')valid.push(scheduleRoute(r.value,stops,departure));else failed++
+    return results
+  }
+  if(!scheduled){
+    const candidates=stops.length<=6?stops:[stops.at(-1)]
+    await evaluate(candidates.map(end=>stops.filter(s=>s!==end).concat(end)),true)
+  }else if(stops.length<=3){
+    // Exhaustive: for three or fewer stops, every admissible order is checked.
+    await evaluate(permutations(stops).filter(order=>respectsArrived(order,stops)),false)
+  }else{
+    // One geographic baseline, then up to five schedule-aware candidate orders.
+    const baselineOrder=[...stops].sort((a,b)=>Number(!!b.arrived)-Number(!!a.arrived))
+    await evaluate([baselineOrder],!stops.some(s=>s.arrived))
+    if(valid.length){
+      const base=valid[0]
+      await evaluate(candidateOrders(stops,base,origin,departure,5).filter(order=>respectsArrived(order,stops)),false)
+    }else{
+      const deadline=[...baselineOrder].sort((a,b)=>Number(!!b.arrived)-Number(!!a.arrived)||(a.timeTo||'99:99').localeCompare(b.timeTo||'99:99'))
+      await evaluate([deadline],false)
+    }
+  }
+  if(!valid.length)throw Error('No hi ha cap ruta disponible')
+  return {...valid.sort(compareSchedule)[0],generatedAt:Date.now(),partial:failed>0,scheduled,compared:attempted}
+}
 export function distance(a,b) {
   const rad=Math.PI/180
   const h=Math.sin((a.lat-b.lat)*rad/2)**2+

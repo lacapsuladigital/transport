@@ -1,4 +1,5 @@
 import { plan } from "./plan.js";
+import { localTimestamp } from "./schedule.js";
 // The only Google server key is stored in Supabase Edge Function secrets.
 const url = Deno.env.get("SUPABASE_URL")!;
 const anon = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -47,8 +48,10 @@ Deno.serve(async req=>{
   else if(!start)message="Esperant el GPS o l’adreça del local";
   else {
     try {
-      result=await plan(start,claim.stops,key);
-      message=result.partial?"Comparació parcial de destinacions":"";
+      const planned=!claim.trip.start&&typeof claim.trip.plannedStart==="string"?claim.trip.plannedStart.split("T"):null;
+      const departure=planned?Math.max(Date.now(),localTimestamp(planned[0],planned[1])||0):Date.now();
+      result=await plan(start,claim.stops,key,fetch,departure);
+      message=result.conflicts?`Atenció: ${result.conflicts} parada(es) no encaixen dins l’horari previst. Revisa-les.`:result.partial?"Comparació parcial de destinacions":"";
     }catch{message="Sense ruta · revisa les adreces i la clau de Routes";}
   }
   try{

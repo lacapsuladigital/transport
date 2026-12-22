@@ -52,6 +52,7 @@ $$;
 create or replace function transport_private.record(v jsonb) returns jsonb
 language plpgsql immutable set search_path = '' as $$
 declare k text; val text; result jsonb:='{}'; address text;
+ kind text; task_type text; from1 text; to1 text; from2 text; to2 text; scheduled_date text; service int; a int; b int; c int; e int;
 begin
  foreach k in array array['name','contact','phone','notes'] loop
   val:=btrim(coalesce(v->>k,''));
@@ -74,6 +75,53 @@ begin
   if address='' or length(address)>500 then raise exception 'Revisa la dirección' using errcode='22023'; end if;
   result:=result||jsonb_build_object('via',null,'street',null,'number',null,'postalCode',null,'city',null);
  end if;
+ -- Schedule data is optional for clients cached before this migration.
+ if v ? 'scheduleKind' then
+  kind:=v->>'scheduleKind'; task_type:=v->>'task';
+  if kind is null or kind not in ('flexible','appointment','opening') or task_type is null or task_type not in ('delivery','pickup','other') then
+   raise exception 'Selecciona el tipus de parada i l’horari' using errcode='22023';
+  end if;
+  val:=coalesce(v->>'serviceMinutes','');
+  if val !~ '^[0-9]{1,3}$' then raise exception 'Indica una durada de parada entre 0 i 180 minuts' using errcode='22023'; end if;
+  service:=val::int;
+  if service>180 then raise exception 'Indica una durada de parada entre 0 i 180 minuts' using errcode='22023'; end if;
+  from1:='';to1:='';from2:='';to2:='';scheduled_date:='';
+  if kind in ('appointment','opening') then
+   from1:=coalesce(v->>'timeFrom','');to1:=coalesce(v->>'timeTo','');
+   if from1 !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' or to1 !~ '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$' then
+    raise exception 'Revisa les hores de la franja' using errcode='22023';
+   end if;
+   a:=substring(from1,1,2)::int*60+substring(from1,4,2)::int;
+   b:=substring(to1,1,2)::int*60+substring(to1,4,2)::int;
+   if a>=b then raise exception 'L’hora de tancament ha de ser posterior a l’obertura' using errcode='22023'; end if;
+   if kind='appointment' then
+    if b-a<>30 then raise exception 'Indica una franja concertada vàlida de 30 minuts' using errcode='22023'; end if;
+    if service>30 then raise exception 'La durada no pot superar la franja de 30 minuts' using errcode='22023'; end if;
+    if v->>'action' is distinct from 'place' then
+     scheduled_date:=coalesce(v->>'scheduleDate','');
+     if scheduled_date<>'' then
+      if scheduled_date !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Indica un dia de servei vàlid' using errcode='22023'; end if;
+      begin
+       if scheduled_date::date::text<>scheduled_date then raise exception 'Indica un dia de servei vàlid' using errcode='22023'; end if;
+      exception when datetime_field_overflow or invalid_datetime_format then raise exception 'Indica un dia de servei vàlid' using errcode='22023';
+      end;
+     elsif v->>'action' in ('add','edit') then raise exception 'Indica el dia del lliurament o la recollida' using errcode='22023';
+     end if;
+    end if;
+   else
+    from2:=coalesce(v->>'timeFrom2','');to2:=coalesce(v->>'timeTo2','');
+    c:=0;e:=0;
+    if from2<>'' or to2<>'' then
+     if from2 !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' or to2 !~ '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$' then raise exception 'Revisa la segona franja' using errcode='22023'; end if;
+     c:=substring(from2,1,2)::int*60+substring(from2,4,2)::int;
+     e:=substring(to2,1,2)::int*60+substring(to2,4,2)::int;
+     if c<b or c>=e then raise exception 'Revisa la segona franja: no pot solapar-se amb la primera' using errcode='22023'; end if;
+    end if;
+    if greatest(b-a,e-c)<service then raise exception 'La durada de la parada no cap dins de l’horari d’obertura' using errcode='22023'; end if;
+   end if;
+  end if;
+  result:=result||jsonb_build_object('task',task_type,'scheduleKind',kind,'serviceMinutes',service,'scheduleDate',scheduled_date,'timeFrom',from1,'timeTo',to1,'timeFrom2',from2,'timeTo2',to2);
+ end if;
  return result||jsonb_build_object('address',address);
 end $$;
 create or replace function transport_private.read_state() returns jsonb
@@ -83,7 +131,7 @@ begin
  select * into rowdata from transport_private.state where singleton=true;
  return jsonb_build_object('role',r,'trip',rowdata.trip,
    'places',case when r in ('local','team') then rowdata.places else '[]'::jsonb end,
-   'route',case when rowdata.attempted_at>transport_private.ms()-300000 then rowdata.route else null end,
+   'route',case when not(rowdata.trip?'start') or rowdata.attempted_at>transport_private.ms()-300000 then rowdata.route else null end,
    'notice',rowdata.notice,
    'routeDue',not(rowdata.trip?'end') and jsonb_array_length(transport_private.pending(rowdata.trip))>0
     and (rowdata.attempted_at is null or ((rowdata.trip?'start') and rowdata.attempted_at<transport_private.ms()-120000)));
@@ -112,7 +160,7 @@ begin
    d.places:=d.places-i;
   elsif coalesce(v->>'id','')<>'' then
    if i is null then raise exception 'Lugar inexistente'; end if;
-   d.places:=jsonb_set(d.places,array[i::text],transport_private.record(v)||jsonb_build_object('id',v->>'id'));
+   d.places:=jsonb_set(d.places,array[i::text],(d.places->i)||transport_private.record(v)||jsonb_build_object('id',v->>'id'));
   else
    if jsonb_array_length(d.places)>=1000 then raise exception 'Límite de 1000 frecuentados'; end if;
    d.places:=d.places||jsonb_build_array(transport_private.record(v)||jsonb_build_object('id',gen_random_uuid()));
@@ -141,6 +189,20 @@ begin
  when 'remove' then
   if i is null or s?'done' or s?'arrived' then raise exception 'Parada no eliminable'; end if;
   d.trip:=jsonb_set(d.trip,'{stops}',arr-i);
+ when 'plan_start' then
+  if d.trip?'start' then raise exception 'La ruta ja està en curs'; end if;
+  if coalesce(v->>'plannedStart','')='' then
+   d.trip:=d.trip-'plannedStart';
+  else
+   if v->>'plannedStart' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]$' then raise exception 'Indica una sortida prevista vàlida' using errcode='22023'; end if;
+   begin
+    if to_char((v->>'plannedStart')::timestamp,'YYYY-MM-DD"T"HH24:MI')<>v->>'plannedStart' then raise exception 'Indica una sortida prevista vàlida' using errcode='22023'; end if;
+   exception when datetime_field_overflow or invalid_datetime_format then raise exception 'Indica una sortida prevista vàlida' using errcode='22023';
+   end;
+   d.trip:=d.trip||jsonb_build_object('plannedStart',v->>'plannedStart');
+  end if;
+  -- Recalculating the preview is allowed but rate-limited to avoid excessive calls.
+  if d.trip->>'plannedStart' is not distinct from (select trip->>'plannedStart' from transport_private.state where singleton=true) and d.attempted_at is not null and nowms-d.attempted_at<45000 then reset_route:=false; end if;
  when 'start' then
   if not(d.trip?'start') then d.trip:=d.trip||jsonb_build_object('start',nowms); else reset_route:=false; end if;
  when 'arrive' then
