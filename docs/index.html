@@ -1,54 +1,61 @@
 <!doctype html>
-<html lang="es">
+<html lang="ca">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#122d29">
+<meta name="theme-color" content="#c4470d">
 <title>Transport · La Cápsula</title>
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./style.css?v=nav-2">
 <body>
 <header><div class="brand"><svg width="37" height="32" viewBox="0 0 42 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><path d="M3 22V5h22v17H13m13-12h7l6 8v5h-3M22 23h6M3 14h12"/><circle cx="9" cy="24" r="4"/><circle cx="32" cy="24" r="4"/></svg>Transport</div>
-<nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Frecuentados</button><button data-tab="history">Historial</button></nav>
-<div id="session" hidden><span id="role"></span><select id="mode" aria-label="Modo de uso" hidden><option value="local">Local</option><option value="driver">Conductor</option></select><button id="logout">Salir</button></div></header>
-<form id="login" hidden><small>LA CÁPSULA DIGITAL</small><h1>Acceso de equipo</h1><label>Correo electrónico<input type="email" autocomplete="username" id="email" required></label><label>Contraseña<input type="password" autocomplete="current-password" id="password" required></label><button class="primary">Entrar →</button></form>
+<nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Llocs habituals</button><button data-tab="history">Historial</button></nav>
+<div id="session" hidden><span id="role"></span><select id="mode" aria-label="Mode d’ús" hidden><option value="local">Local</option><option value="driver">Conductor</option></select><button id="logout">Surt</button></div></header>
+<form id="login" hidden><small>LA CÁPSULA DIGITAL</small><h1>Accés de l’equip</h1><label>Correu electrònic<input type="email" autocomplete="username" id="email" required></label><label>Contrasenya<input type="password" autocomplete="current-password" id="password" required></label><button class="primary">Entra →</button></form>
 <main hidden>
 <div class="top"><div><small id="date"></small><h1 id="title"></h1></div><div id="actions"></div></div>
 <section id="route">
 <div id="metrics"></div>
 <div class="grid">
-<article><div class="bar"><h2>Paradas</h2><span id="count"></span></div><div id="list"></div></article>
+<article><div class="bar"><h2>Parades</h2><span id="count"></span></div><div id="list"></div></article>
 <aside>
-<article><div class="bar"><h2>Furgoneta</h2><span id="gps"></span></div>
-<div id="map"><div class="empty">Google Maps · Pendiente de configuración</div></div>
-<div id="info"></div></article>
-<article id="camera"><div class="bar"><h2>Cámara</h2><button id="toggle"></button></div>
-<video hidden muted playsinline autoplay></video><img hidden id="feed" alt="Cámara de la furgoneta">
+<article id="navigation-card"><div class="bar"><h2 id="map-title">Furgoneta</h2><span id="gps"></span></div>
+<div id="nav-views" hidden role="group" aria-label="Vista de navegació"><button data-act="nav-map" id="nav-map" aria-pressed="true">Mapa</button><button data-act="nav-steps" id="nav-steps" aria-pressed="false">Indicacions</button></div>
+<div id="nav-status" hidden role="status"></div>
+<div id="nav-guidance" hidden aria-live="polite">
+  <div id="maneuver-icon" aria-hidden="true">↑</div><div><strong id="maneuver-distance">—</strong><p id="maneuver-instruction">Esperant el GPS</p></div>
+</div>
+<div class="map-frame" id="map-frame"><div id="map"><div class="empty">Google Maps · Pendent de configuració</div></div>
+<div id="map-controls" hidden><button data-act="follow" id="follow">Centra el GPS</button></div></div>
+<div id="voice-controls" hidden><button data-act="voice" id="voice" aria-pressed="false">Veu: desactivada</button><span>Indicacions de Google Maps</span></div><div id="nav-destination" hidden></div>
+<div id="info"></div><footer class="map-terms">Google Maps · <a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noopener">Condicions</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Privadesa</a></footer></article>
+<article id="camera"><div class="bar"><h2>Càmera</h2><button id="toggle"></button></div>
+<video hidden muted playsinline autoplay></video><img hidden id="feed" alt="Càmera de la furgoneta">
 <div id="camnote"></div></article>
 </aside></div>
 </section>
-<section id="places" hidden><input type="search" placeholder="Buscar por nombre, dirección o contacto" id="search"><div id="cards"></div></section>
+<section id="places" hidden><input type="search" placeholder="Cerca per nom, adreça o contacte" id="search"><div id="cards"></div></section>
 <section id="history" hidden></section>
 </main>
 <dialog><form id="edit">
-<div class="bar"><h2 id="heading"></h2><button type="button" id="close" aria-label="Cerrar">✕</button></div>
-<label id="chooser">Frecuentados<select id="pick"></select></label>
-<label>Nombre del lugar<input name="name" required maxlength="140" placeholder="Empresa o punto de entrega"></label>
+<div class="bar"><h2 id="heading"></h2><button type="button" id="close" aria-label="Tanca">✕</button></div>
+<label id="chooser">Llocs habituals<select id="pick"></select></label>
+<label>Nom del lloc<input name="name" required maxlength="140" placeholder="Empresa o punt de lliurament"></label>
 <fieldset class="address-fields">
-<legend>Dirección</legend>
+<legend>Adreça</legend>
 <p id="legacy-address" class="legacy-address" hidden></p>
 <div class="address-line">
-<label>Vía<input name="via" list="vias" required maxlength="40" placeholder="Carrer"></label>
-<label>Nombre de la vía<input name="street" required maxlength="140" placeholder="de la Pau"></label>
+<label>Via<input name="via" list="vias" required maxlength="40" placeholder="Carrer"></label>
+<label>Nom de la via<input name="street" required maxlength="140" placeholder="de la Pau"></label>
 </div>
-<datalist id="vias"><option value="Carrer"><option value="Calle"><option value="Avinguda"><option value="Avenida"><option value="Passeig"><option value="Paseo"><option value="Plaça"><option value="Plaza"><option value="Ronda"><option value="Carretera"><option value="Camí"><option value="Camino"><option value="Passatge"><option value="Pasaje"><option value="Rambla"><option value="Travessera"><option value="Travesía"><option value="Polígono industrial"><option value="Via"></datalist>
-<div class="pair"><label>Número<input name="number" required maxlength="30" placeholder="12 / s/n"></label><label>Código postal<input name="postalCode" type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required placeholder="08001"></label></div>
-<label>Población<input name="city" required maxlength="100" placeholder="Barcelona"></label>
+<datalist id="vias"><option value="Carrer"><option value="Calle"><option value="Avinguda"><option value="Avenida"><option value="Passeig"><option value="Paseo"><option value="Plaça"><option value="Plaza"><option value="Ronda"><option value="Carretera"><option value="Camí"><option value="Camino"><option value="Passatge"><option value="Pasaje"><option value="Rambla"><option value="Travessera"><option value="Travesía"><option value="Polígon industrial"><option value="Via"></datalist>
+<div class="pair"><label>Número<input name="number" required maxlength="30" placeholder="12 / s/n"></label><label>Codi postal<input name="postalCode" type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required placeholder="08001"></label></div>
+<label>Població<input name="city" required maxlength="100" placeholder="Barcelona"></label>
 <p id="address-preview" class="address-preview" hidden></p>
 </fieldset>
-<div class="pair"><label>Contacto<input name="contact" required maxlength="120"></label><label>Teléfono<input name="phone" type="tel" required maxlength="50"></label></div>
-<label>Observaciones<textarea name="notes" rows="3" maxlength="500" placeholder="Dejar el material en recepción"></textarea></label>
-<label id="remember"><input type="checkbox" id="star"> Guardar también en frecuentados</label>
-<button class="primary" id="submit">Guardar</button>
+<div class="pair"><label>Contacte<input name="contact" required maxlength="120"></label><label>Telèfon<input name="phone" type="tel" required maxlength="50"></label></div>
+<label>Observacions<textarea name="notes" rows="3" maxlength="500" placeholder="Deixar el material a recepció"></textarea></label>
+<label id="remember"><input type="checkbox" id="star"> Desa també als llocs habituals</label>
+<button class="primary" id="submit">Desa</button>
 </form></dialog>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="./app.js"></script>
+<script type="module" src="./app.js?v=nav-2"></script>
 </body></html>

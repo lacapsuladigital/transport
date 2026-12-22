@@ -10,18 +10,18 @@ const store=s=>{
 export const signedIn=()=>!!session
 export const clearSession=()=>store(null)
 async function request(path,data,token){
-  if(!URL||!KEY)throw Error('Configura Supabase en docs/config.js')
+  if(!URL||!KEY)throw Error('Configura Supabase a docs/config.js')
   const res=await fetch(URL+path,{
     method:'POST',headers:{apikey:KEY,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
     body:JSON.stringify(data),signal:AbortSignal.timeout(18000)
   })
   let result
   try{result=await res.json()}catch{result={}}
-  if(!res.ok)throw Object.assign(Error(result.msg||result.message||result.error_description||result.error||'Error de conexión'),{status:res.status})
+  if(!res.ok)throw Object.assign(Error(result.msg||result.message||result.error_description||result.error||'Error de connexió'),{status:res.status})
   return result
 }
 export async function token(){
-  if(!session)throw Error('Inicia sesión')
+  if(!session)throw Error('Inicia sessió')
   if((session.expires_at||0)*1000>Date.now()+60000)return session.access_token
   if(!refreshing)refreshing=request('/auth/v1/token?grant_type=refresh_token',{refresh_token:session.refresh_token}).then(s=>{
     store(s);return s.access_token

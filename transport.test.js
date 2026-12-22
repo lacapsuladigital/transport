@@ -86,3 +86,49 @@ test('Dirección estructurada: cinco campos, CP de 5 dígitos y conservación de
   assert.equal(addressFields({address:'Carrer de la Pau 12, Gavà'}).fields.postalCode,'')
   assert.equal(addressFields({address:'Dirección antigua'}).legacy,'Dirección antigua')
 })
+
+import {buildLeg,locate,routeMatches,orderedStops,decodePolyline} from './docs/navigation.js'
+
+test('Navegació: projecció al tram, distància al gir, avanç i pèrdua de ruta',()=>{
+  const start={lat:41,lng:2},turn={lat:41.001,lng:2},end={lat:41.001,lng:2.001}
+  const leg=buildLeg({steps:[{start,end:turn,maneuver:'DEPART',instruction:'Continua recte'},{start:turn,end,maneuver:'TURN_RIGHT',instruction:'Gira a la dreta'}]})
+  const first=locate(leg,{lat:41.0005,lng:2,accuracy:5})
+  assert.equal(first.instruction,'Gira a la dreta')
+  assert.equal(first.maneuver,'TURN_RIGHT')
+  assert.ok(first.maneuverDistance>50&&first.maneuverDistance<60)
+  const second=locate(leg,{lat:41.001,lng:2.0005,accuracy:5},first.offset)
+  assert.equal(second.maneuver,'ARRIVE')
+  assert.ok(second.remaining<45&&second.remaining>35)
+  assert.ok(second.offset>first.offset)
+  assert.equal(locate(leg,{lat:41.005,lng:2.005,accuracy:5},second.offset).offRoute,true)
+  assert.equal(locate(leg,null),null)
+  assert.deepEqual(decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@'),[{lat:38.5,lng:-120.2},{lat:40.7,lng:-120.95},{lat:43.252,lng:-126.453}])
+})
+test('Noves parades del local invaliden la ruta anterior i es respecta l’ordre nou',()=>{
+  const trip={stops:[{id:'a'},{id:'b'},{id:'c',done:1}]}
+  const old={legs:[{id:'b'},{id:'a'}]}
+  assert.equal(routeMatches(trip,old),true)
+  assert.deepEqual(orderedStops(trip.stops,old).map(s=>s.id),['b','a'])
+  trip.stops.push({id:'d'})
+  assert.equal(routeMatches(trip,old),false)
+  assert.deepEqual(orderedStops(trip.stops,old).map(s=>s.id),['b','a','d'])
+  const updated={legs:[{id:'d'},{id:'a'},{id:'b'}]}
+  assert.equal(routeMatches(trip,updated),true)
+  assert.deepEqual(orderedStops(trip.stops,updated).map(s=>s.id),['d','a','b'])
+})
+test('Routes API demana instruccions, geometria i català',async()=>{
+  const r=await plan({address:'Base'},[{id:'a',address:'A'}],'mock',async(url,params)=>{
+    const data=JSON.parse(params.body)
+    assert.equal(data.languageCode,'ca')
+    assert.equal(data.polylineQuality,'HIGH_QUALITY')
+    assert.match(params.headers['X-Goog-FieldMask'],/routes\.legs\.steps\.navigationInstruction/)
+    const point={latLng:{latitude:41,longitude:2}}
+    return Response.json({routes:[{duration:'60s',distanceMeters:1000,polyline:{encodedPolyline:'abc'},legs:[{
+      duration:'60s',distanceMeters:1000,endLocation:point,steps:[{distanceMeters:1000,polyline:{encodedPolyline:'abc'},startLocation:point,endLocation:point,navigationInstruction:{instructions:'Gira a l’esquerra',maneuver:'TURN_LEFT'}}]
+    }]}]})
+  })
+  assert.equal(r.legs[0].steps[0].instruction,'Gira a l’esquerra')
+  assert.equal(r.legs[0].steps[0].maneuver,'TURN_LEFT')
+  assert.equal(r.legs[0].meters,1000)
+  assert.ok(r.generatedAt)
+})

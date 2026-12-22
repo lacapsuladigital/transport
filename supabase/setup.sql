@@ -103,7 +103,7 @@ declare
  lat double precision; lng double precision; acc double precision; dist double precision; h double precision; elapsed double precision;
  reset_route boolean:=true; source text:=coalesce(v->>'device',auth.uid()::text);
 begin
- if a is null or (r not in ('local','team') and a not in ('start','arrive','done','gps','pause','finish')) then raise exception 'Sin permiso' using errcode='42501'; end if;
+ if a is null or (r not in ('local','team') and a not in ('start','arrive','done','gps','pause','finish','reroute')) then raise exception 'Sin permiso' using errcode='42501'; end if;
  select * into d from transport_private.state where singleton=true for update;
  if a in ('place','removePlace') then
   select (ord-1)::int into i from jsonb_array_elements(d.places) with ordinality as x(item,ord) where item->>'id'=v->>'id';
@@ -158,6 +158,13 @@ begin
   d.trip:=(d.trip-'position')||jsonb_build_object('end',nowms);
   d.anchor:=null;
   insert into transport_private.history values ((d.trip->>'id')::uuid,d.trip,nowms) on conflict do nothing;
+ when 'reroute' then
+  -- Only the device sharing fresh GPS may request a new calculation.
+  if r not in ('driver','team') or not(d.trip?'start') then raise exception 'GPS no autorizado' using errcode='42501'; end if;
+  p:=d.trip->'position';
+  if p is null or p->>'source' is distinct from source or nowms-(p->>'at')::bigint>30000 then return '{}'::jsonb; end if;
+  -- Keep the atomic claim; avoid excessive Google calls after noisy GPS fixes.
+  if d.attempted_at is null or nowms-d.attempted_at<45000 or jsonb_array_length(transport_private.pending(d.trip))=0 then return '{}'::jsonb; end if;
  when 'pause' then
   if r not in ('driver','team') then raise exception 'Solo el conductor puede compartir GPS' using errcode='42501'; end if;
   p:=d.trip->'position';
