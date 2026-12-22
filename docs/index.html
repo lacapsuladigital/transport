@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#c4470d">
 <title>Transport · La Cápsula</title>
-<link rel="stylesheet" href="./style.css?v=horaris-3">
+<link rel="stylesheet" href="./style.css?v=retorn-4">
 <body>
 <header><div class="brand"><svg width="37" height="32" viewBox="0 0 42 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><path d="M3 22V5h22v17H13m13-12h7l6 8v5h-3M22 23h6M3 14h12"/><circle cx="9" cy="24" r="4"/><circle cx="32" cy="24" r="4"/></svg>Transport</div>
 <nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Llocs habituals</button><button data-tab="history">Historial</button></nav>
@@ -18,7 +18,7 @@
 <div class="grid">
 <article><div class="bar"><h2>Parades</h2><span id="count"></span></div><div id="list"></div></article>
 <aside>
-<article id="navigation-card"><div class="bar"><h2 id="map-title">Furgoneta</h2><span id="gps"></span></div>
+<article id="navigation-card"><div class="bar"><h2 id="map-title">Furgoneta</h2><div class="nav-header-tools"><span id="gps"></span><button data-act="fullscreen" id="nav-fullscreen" aria-pressed="false" aria-label="Pantalla completa">⛶ <span>Pantalla completa</span></button></div></div>
 <div id="nav-views" hidden role="group" aria-label="Vista de navegació"><button data-act="nav-map" id="nav-map" aria-pressed="true">Mapa</button><button data-act="nav-steps" id="nav-steps" aria-pressed="false">Indicacions</button></div>
 <div id="nav-status" hidden role="status"></div>
 <div id="nav-guidance" hidden aria-live="polite">
@@ -33,7 +33,7 @@
 <div id="camnote"></div></article>
 </aside></div>
 </section>
-<section id="places" hidden><input type="search" placeholder="Cerca per nom, adreça o contacte" id="search"><div id="cards"></div></section>
+<section id="places" hidden><input type="search" placeholder="Cerca per nom, adreça o contacte" id="search"><div class="places-layout"><article id="places-map-card"><div class="bar"><h2>Mapa de llocs habituals</h2><button data-act="cancelPin" id="places-pin-cancel" hidden>Cancel·la</button></div><div id="places-map"><div class="empty">Google Maps · Pendent de configuració</div></div><div id="places-map-status" role="status">Esperant el mapa…</div></article><div id="cards"></div></div></section>
 <section id="history" hidden></section>
 </main>
 <dialog><form id="edit">
@@ -74,5 +74,5 @@
 <button class="primary" id="submit">Desa</button>
 </form></dialog>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="./app.js?v=horaris-3"></script>
+<script type="module" src="./app.js?v=retorn-4"></script>
 </body></html>

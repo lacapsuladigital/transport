@@ -133,7 +133,7 @@ begin
    'places',case when r in ('local','team') then rowdata.places else '[]'::jsonb end,
    'route',case when not(rowdata.trip?'start') or rowdata.attempted_at>transport_private.ms()-300000 then rowdata.route else null end,
    'notice',rowdata.notice,
-   'routeDue',not(rowdata.trip?'end') and jsonb_array_length(transport_private.pending(rowdata.trip))>0
+   'routeDue',not(rowdata.trip?'end') and (jsonb_array_length(transport_private.pending(rowdata.trip))>0 or rowdata.trip?'start')
     and (rowdata.attempted_at is null or ((rowdata.trip?'start') and rowdata.attempted_at<transport_private.ms()-120000)));
 end $$;
 create or replace function transport_private.read_history() returns jsonb
@@ -153,9 +153,15 @@ declare
 begin
  if a is null or (r not in ('local','team') and a not in ('start','arrive','done','gps','pause','finish','reroute')) then raise exception 'Sin permiso' using errcode='42501'; end if;
  select * into d from transport_private.state where singleton=true for update;
- if a in ('place','removePlace') then
+ if a in ('place','removePlace','place_pin') then
   select (ord-1)::int into i from jsonb_array_elements(d.places) with ordinality as x(item,ord) where item->>'id'=v->>'id';
-  if a='removePlace' then
+  if a='place_pin' then
+   if i is null then raise exception 'Lugar inexistente'; end if;
+   if v->>'address' is distinct from d.places->i->>'address' then raise exception 'L’adreça ha canviat. Torna a situar el lloc.'; end if;
+   lat:=(v->>'lat')::double precision; lng:=(v->>'lng')::double precision;
+   if lat is null or lng is null or not(lat between -90 and 90 and lng between -180 and 180) then raise exception 'Ubicació no vàlida'; end if;
+   d.places:=jsonb_set(d.places,array[i::text,'pin'],jsonb_build_object('lat',lat,'lng',lng,'address',v->>'address'));
+  elsif a='removePlace' then
    if i is null then raise exception 'Lugar inexistente'; end if;
    d.places:=d.places-i;
   elsif coalesce(v->>'id','')<>'' then
@@ -180,7 +186,7 @@ begin
  idx:=array['stops',i::text];
  case a
  when 'add' then
-  if jsonb_array_length(transport_private.pending(d.trip))>=26 then raise exception 'Máximo de 26 paradas pendientes'; end if;
+  if jsonb_array_length(transport_private.pending(d.trip)) >=25 then raise exception 'Màxim de 25 parades pendents més la tornada al local'; end if;
   if jsonb_array_length(arr)>=200 then raise exception 'Máximo de 200 paradas por ruta'; end if;
   d.trip:=jsonb_set(d.trip,'{stops}',arr||jsonb_build_array(transport_private.record(v)||jsonb_build_object('id',gen_random_uuid(),'created',nowms)));
  when 'edit' then
@@ -217,7 +223,7 @@ begin
   d.trip:=jsonb_set(d.trip,idx,s-'done'-'arrived'-'meters');
  when 'finish' then
   if not(d.trip?'start') or jsonb_array_length(transport_private.pending(d.trip))>0 then raise exception 'Hay paradas pendientes o la ruta no ha comenzado'; end if;
-  d.trip:=(d.trip-'position')||jsonb_build_object('end',nowms);
+  d.trip:=(d.trip-'position')||jsonb_build_object('end',nowms,'returnedAt',nowms);
   d.anchor:=null;
   insert into transport_private.history values ((d.trip->>'id')::uuid,d.trip,nowms) on conflict do nothing;
  when 'reroute' then
@@ -226,7 +232,7 @@ begin
   p:=d.trip->'position';
   if p is null or p->>'source' is distinct from source or nowms-(p->>'at')::bigint>30000 then return '{}'::jsonb; end if;
   -- Keep the atomic claim; avoid excessive Google calls after noisy GPS fixes.
-  if d.attempted_at is null or nowms-d.attempted_at<45000 or jsonb_array_length(transport_private.pending(d.trip))=0 then return '{}'::jsonb; end if;
+  if d.attempted_at is null or nowms-d.attempted_at<45000 then return '{}'::jsonb; end if;
  when 'pause' then
   if r not in ('driver','team') then raise exception 'Solo el conductor puede compartir GPS' using errcode='42501'; end if;
   p:=d.trip->'position';
@@ -267,7 +273,7 @@ declare r text:=transport_private.require_role(); d transport_private.state%rowt
 begin
  select * into d from transport_private.state where singleton=true for update;
  pending:=transport_private.pending(d.trip);
- if d.trip?'end' or jsonb_array_length(pending)=0 or (d.attempted_at is not null and (not(d.trip?'start') or d.attempted_at>nowms-120000)) then return null; end if;
+ if d.trip?'end' or (jsonb_array_length(pending)=0 and not(d.trip?'start')) or (d.attempted_at is not null and (not(d.trip?'start') or d.attempted_at>nowms-120000)) then return null; end if;
  token:=gen_random_uuid();
  update transport_private.state set claim=token,attempted_at=nowms,notice='Calculando con tráfico…' where singleton=true;
  return jsonb_build_object('claim',token,'trip',d.trip,'stops',pending);

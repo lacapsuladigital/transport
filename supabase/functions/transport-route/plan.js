@@ -36,17 +36,24 @@ const respectsArrived=(order,stops)=>{
 }
 // Up to six Compute Routes requests per calculation (same maximum as before).
 // No additional Google routing API, matrix SKU, or service is required.
-export async function plan(origin,stops,key,request=fetch,departure=Date.now()){
-  if(!stops.length)throw Error('Sense parades')
+export const RETURN_ID='__base__'
+export async function plan(origin,stops,key,request=fetch,departure=Date.now(),baseAddress=''){
+  const home=baseAddress?{id:RETURN_ID,address:baseAddress,scheduleKind:'flexible',serviceMinutes:0}:null
+  if(!stops.length&&!home)throw Error('Sense parades')
+  if(home&&stops.length>25)throw Error('Màxim de 25 parades pendents')
+  const complete=order=>home?[...order,home]:order
+  const all=complete(stops)
   const scheduled=stops.some(s=>['appointment','opening'].includes(s.scheduleKind)||s.arrived)
   const valid=[];let attempted=0,failed=0
   async function evaluate(orders,optimize){
     attempted+=orders.length
-    const results=await Promise.allSettled(orders.map(order=>route(origin,order,key,request,optimize,departure)))
-    for(const r of results)if(r.status==='fulfilled')valid.push(scheduleRoute(r.value,stops,departure));else failed++
+    const results=await Promise.allSettled(orders.map(order=>route(origin,complete(order),key,request,optimize,departure)))
+    for(const r of results)if(r.status==='fulfilled')valid.push(scheduleRoute(r.value,all,departure));else failed++
     return results
   }
-  if(!scheduled){
+  if(!scheduled&&home){
+    await evaluate([stops],true)
+  }else if(!scheduled){
     const candidates=stops.length<=6?stops:[stops.at(-1)]
     await evaluate(candidates.map(end=>stops.filter(s=>s!==end).concat(end)),true)
   }else if(stops.length<=3){
@@ -57,7 +64,7 @@ export async function plan(origin,stops,key,request=fetch,departure=Date.now()){
     const baselineOrder=[...stops].sort((a,b)=>Number(!!b.arrived)-Number(!!a.arrived))
     await evaluate([baselineOrder],!stops.some(s=>s.arrived))
     if(valid.length){
-      const base=valid[0]
+      const base=home?{...valid[0],legs:valid[0].legs.slice(0,-1),seconds:valid[0].seconds-valid[0].legs.at(-1).seconds,returnLeg:valid[0].legs.at(-1)}:valid[0]
       await evaluate(candidateOrders(stops,base,origin,departure,5).filter(order=>respectsArrived(order,stops)),false)
     }else{
       const deadline=[...baselineOrder].sort((a,b)=>Number(!!b.arrived)-Number(!!a.arrived)||(a.timeTo||'99:99').localeCompare(b.timeTo||'99:99'))
@@ -65,7 +72,7 @@ export async function plan(origin,stops,key,request=fetch,departure=Date.now()){
     }
   }
   if(!valid.length)throw Error('No hi ha cap ruta disponible')
-  return {...valid.sort(compareSchedule)[0],generatedAt:Date.now(),partial:failed>0,scheduled,compared:attempted}
+  return {...valid.sort(compareSchedule)[0],generatedAt:Date.now(),partial:failed>0,scheduled,compared:attempted,...(home?{returnId:RETURN_ID,returnAddress:baseAddress}:{})}
 }
 export function distance(a,b) {
   const rad=Math.PI/180

@@ -155,3 +155,33 @@ dialog{max-height:calc(100dvh - 24px);overflow-y:auto}
 #departure-plan small{margin:0 0 12px;font-size:10px;letter-spacing:.5px}
 #departure-plan button{min-height:44px}
 @media(max-width:550px){#departure-plan label{max-width:100%;width:100%;flex-basis:100%}}
+
+/* Mapa de llocs habituals i navegació ampliada */
+.places-layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:18px;align-items:start}
+#places-map-card{position:sticky;top:14px}
+#places-map{height:clamp(340px,65vh,700px);background:#f4e9de;display:grid;place-items:center}
+#places-map.loaded{display:block}
+#places-map-status{padding:12px 20px;font-size:13px;color:var(--muted);line-height:1.45}
+.places-layout #cards{grid-template-columns:1fr}
+.return-row{background:#fff5e8;border-top:1px dashed #e6b68f}
+.return-row .num{background:#603829;color:white}
+.nav-header-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:end}
+#nav-fullscreen{min-height:44px;gap:5px;font-size:14px}
+body.nav-expanded{overflow:hidden}
+#navigation-card:fullscreen,#navigation-card.nav-expanded{display:flex;flex-direction:column;position:fixed;inset:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;z-index:100;border:0;border-radius:0;background:white;overflow:auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#navigation-card:fullscreen .map-frame,#navigation-card.nav-expanded .map-frame{flex:1;min-height:180px;display:flex}
+#navigation-card:fullscreen #map,#navigation-card.nav-expanded #map{height:auto;min-height:180px;flex:1;width:100%}
+#navigation-card:fullscreen #nav-guidance,#navigation-card.nav-expanded #nav-guidance{flex:1;min-height:100px;align-items:center}
+#navigation-card:fullscreen #info,#navigation-card.nav-expanded #info{display:none}
+#navigation-card:fullscreen #nav-destination,#navigation-card.nav-expanded #nav-destination{padding:10px 20px}
+#navigation-card:fullscreen #nav-destination .note,#navigation-card.nav-expanded #nav-destination .note{display:none}
+#navigation-card:fullscreen .bar,#navigation-card.nav-expanded .bar{padding:8px 14px;min-height:52px}
+#navigation-card:fullscreen .map-terms,#navigation-card.nav-expanded .map-terms{padding:6px 14px}
+@media(max-width:850px){
+  .places-layout{grid-template-columns:1fr}
+  #places-map-card{position:static}
+  #places-map{height:clamp(300px,48dvh,520px)}
+  .nav-header-tools{gap:4px}
+  #nav-fullscreen span{display:none}
+  #nav-fullscreen{font-size:23px;padding:8px 12px}
+}

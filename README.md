@@ -35,7 +35,7 @@ En Supabase → Edge Functions → Secrets añade:
 | --- | --- |
 | TRANSPORT_MAPS_KEY | Clave de Maps JavaScript API, destinada al navegador |
 | TRANSPORT_ROUTES_KEY | Clave privada de Routes API |
-| TRANSPORT_BASE_ADDRESS | Dirección completa del local (opcional) |
+| TRANSPORT_BASE_ADDRESS | Dirección completa del local (origen previsto y destino final de vuelta) |
 
 La función obtiene las claves desde Supabase y entrega la clave de navegador únicamente después de verificar la pertenencia a Transport. La dirección del local se utiliza antes de iniciar el viaje. No se requiere clave Waze.
 
@@ -55,3 +55,11 @@ La función obtiene las claves desde Supabase y entrega la clave de navegador ú
 ## Verificaciones
 
 `supabase/test.sql` comprueba permisos, ruta, GPS, historial y autorizaciones de la cámara usando una transacción con rollback (ejecutar solo en una base Transport nueva o de pruebas). `npm test` comprueba el planificador y la gestión de horarios; el frontend está en `docs/`. El servidor Node de la primera versión se conserva en el historial Git, sin ser necesario para la aplicación.
+
+
+### Tornada al local, pantalla completa i mapa de llocs habituals
+
+- La tornada a `TRANSPORT_BASE_ADDRESS` és el destí fix final de totes les rutes. Els quilòmetres i l’hora de fi prevista inclouen el retorn. La ruta activa no es tanca fins que el conductor confirma que ha tornat; el GPS segueix compartint la distància fins al tancament. Màxim de 25 parades pendents més la tornada, límit d'intermedis de Routes API.
+- En navegació, el botó de pantalla completa amplia el mapa i els controls, incloent-hi la pròxima parada i l'ETA. Hi ha un mode d'indicacions a la mateixa pantalla que amaga el mapa mentre mostra els girs, d'acord amb les condicions EEA de Google.
+- A Llocs habituals, activa **Geocoding API** al mateix projecte de Google Cloud i afegeix-la a les restriccions de la clau del navegador (`TRANSPORT_MAPS_KEY`), al costat de Maps JavaScript API. Les cerques d'adreces es fan en carregar la llista filtrada, sense repetir-les a cada sincronització. Comprova les ubicacions; es poden situar manualment al mapa sense Geocoding API. El pin manual és només de visualització, el càlcul de rutes continua emprant l'adreça.
+- Actualització d'instal·lacions existents: aplica `supabase/return-and-places.sql` i torna a desplegar `transport-route` amb els tres fitxers de la funció. No es canvien els llocs, parades ni historial existents.

@@ -1,5 +1,5 @@
 import {addressFields,addressKeys,formatAddress} from './address.js'
-import {orderedStops,routeMatches,buildLeg,locate,formatDistance,maneuverIcon} from './navigation.js'
+import {orderedStops,navigationStops,RETURN_ID,routeMatches,buildLeg,locate,formatDistance,maneuverIcon} from './navigation.js?v=retorn-4'
 import {scheduleFields,validateSchedule,scheduleLabel,appointmentEnd,todayMadrid} from './schedule.js?v=horaris-3'
 import {effectiveMode} from './mode.js'
 import {api,signedIn,clearSession,CameraChannel} from './backend.js'
@@ -25,7 +25,7 @@ function notify(message){
   toastTimer=setTimeout(()=>$('#toast').hidden=true,4000)
 }
 let departureValue=null
-let calculating=false,lastCalc=0,syncing=false,mapsKey=null,configLoading=false
+let calculating=false,lastCalc=0,syncing=false,mapsKey=null,baseAddress='',configLoading=false
 async function sync(){
   if(syncing)return
   if(!signedIn()){$('#login').hidden=false;return}
@@ -46,7 +46,7 @@ async function sync(){
     if(mapsKey)state.maps=mapsKey
     if(mapsKey===null&&!configLoading){
       configLoading=true
-      api('config').then(c=>{mapsKey=c.maps||'';if(state&&mapsKey){state.maps=mapsKey;render()}}).catch(()=>{}).finally(()=>configLoading=false)
+      api('config').then(c=>{mapsKey=c.maps||'';baseAddress=c.baseAddress||'';if(state){state.maps=mapsKey;render()}}).catch(()=>{}).finally(()=>configLoading=false)
     }
     const mode=effectiveMode(state.role,preferredMode,matchMedia('(max-width: 700px)').matches)
     if(local!==undefined&&local!==(mode==='local')){stopMedia();tab='route'}
@@ -103,8 +103,9 @@ $('#mode').onchange=async e=>{
 const action=(action,data={})=>api('action',{trip:state.trip.id,...data,action})
 const btn=(a,t,id='',cls='')=>'<button class="'+cls+'" data-act="'+a+'" data-id="'+id+'">'+t+'</button>'
 function details(s){
+  if(s.return)return '<h3>'+esc(s.name)+'</h3><p>'+esc(s.address)+'</p>'
   const schedule=scheduleLabel(s)
-  return '<h3>'+esc(s.name)+'</h3>'+(schedule?'<div class="schedule-chip">'+esc(schedule)+'</div>':'')+'<p>'+esc(s.address)+'</p><p>'+esc(s.contact)+' · <a class="phone" href="tel:'+s.phone.replace(/[^+0-9]/g,'')+'">'+esc(s.phone)+'</a></p>'+(s.notes?'<div class="note">'+esc(s.notes)+'</div>':'')
+  return '<h3>'+esc(s.name)+'</h3>'+(schedule?'<div class="schedule-chip">'+esc(schedule)+'</div>':'')+'<p>'+esc(s.address)+'</p><p>'+esc(s.contact)+' · <a class="phone" href="tel:'+String(s.phone||'').replace(/[^+0-9]/g,'')+'">'+esc(s.phone)+'</a></p>'+(s.notes?'<div class="note">'+esc(s.notes)+'</div>':'')
 }
 function legStatus(leg){
   if(!leg)return ''
@@ -126,6 +127,9 @@ function stopRow(s,i,old=false){
   }else if(local&&!old&&!t.end)buttons=btn('undo','Reobre',s.id)
   return '<div class="row '+(!s.done&&!i?'next':'')+'"><span class="num">'+(s.done?'✓':i+1)+'</span><div class="content"><small>'+timing+'</small>'+details(s)+(!s.done&&!s.arrived?legStatus(leg):'')+'<div class="buttons">'+buttons+'</div></div></div>'
 }
+function returnRow(s,leg,ready){
+  return '<div class="row return-row '+(ready?'next':'')+'"><span class="num">↩</span><div class="content"><small>'+(leg?'Arribada prevista · '+etaClock(leg.arrivalAt??leg.eta):'Última parada')+'</small>'+details(s)+(ready&&state.trip.start?'<div class="buttons">'+btn('finish','He tornat al local · tanca la ruta','','primary')+'</div>':'')+'</div></div>'
+}
 function html(sel,value){
   const el=$(sel)
   if(el.dataset.render!==value){el.innerHTML=value;el.dataset.render=value}
@@ -134,6 +138,8 @@ function render(){
   const {trip:t,places}=state
   const r=routeMatches(t,state.route)?state.route:null
   if(t.end)stopMedia()
+  if(tab!=='route'||t.end)exitExpanded()
+  if(tab!=='places'&&pinTarget)cancelPin()
   for(const name of ['route','history','places'])$('#'+name).hidden=name!==tab
   document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab))
   $('#date').textContent=day(t.created)
@@ -142,7 +148,9 @@ function render(){
   if(tab==='places'){
     html('#actions',btn('place','＋ Nou lloc','','primary'))
     const q=$('#search').value.toLowerCase()
-    html('#cards',places.filter(s=>Object.values(s).join(' ').toLowerCase().includes(q)).map(s=>'<article class="content">'+details(s)+'<div class="buttons">'+(!t.end?btn('use','＋ Afegeix a la ruta',s.id,'primary'):'')+btn('place','Edita',s.id)+btn('removePlace','Elimina',s.id)+'</div></article>').join('')||'<p>No hi ha llocs per mostrar.</p>')
+    const filtered=places.filter(s=>[s.name,s.address,s.contact,s.phone,s.notes].join(' ').toLowerCase().includes(q))
+    html('#cards',filtered.map(s=>'<article class="content">'+details(s)+'<div class="buttons">'+(!t.end?btn('use','＋ Afegeix a la ruta',s.id,'primary'):'')+btn('locatePlace','Mostra al mapa',s.id)+btn('pinPlace','Situa manualment',s.id)+btn('place','Edita',s.id)+btn('removePlace','Elimina',s.id)+'</div></article>').join('')||'<p>No hi ha llocs per mostrar.</p>')
+    drawPlaces(filtered)
     return
   }
   $('#departure-plan').hidden=!local||!!t.start||!!t.end
@@ -157,7 +165,7 @@ function render(){
     if(!t.start)controls+=btn('start',local?'Inicia la ruta':'Inicia la navegació','','primary')
     else{
       if(!local)controls+=btn('gps',watch===null?'Navega amb GPS':'Atura el GPS','',watch===null?'primary':'danger')
-      if(!todo.length)controls+=btn('finish','Tanca la ruta')
+      if(!todo.length)controls+=btn('finish','He tornat al local · tanca la ruta')
     }
   }else if(local)controls=btn('new','＋ Nova ruta','','primary')
   html('#actions',controls)
@@ -169,14 +177,15 @@ function render(){
   $('#schedule-alert').hidden=!r?.conflicts
   if(r?.conflicts)$('#schedule-alert').textContent='⚠ '+r.conflicts+' '+(r.conflicts===1?'parada no encaixa':'parades no encaixen')+' dins l’horari previst. Revisa les franges marcades.'
   $('#count').textContent=done.length+' de '+t.stops.length+' completades'
-  html('#list',[...todo,...done].map((s,i)=>stopRow(s,i)).join('')||'<div class="empty">'+(local?'Afegeix la primera parada o tria un lloc habitual.':'Esperant parades del local.')+'</div>')
+  const navTodo=navigationStops(t,r,baseAddress),home=navTodo.find(s=>s.return)
+  html('#list',todo.map((s,i)=>stopRow(s,i)).join('')+done.map((s,i)=>stopRow(s,i)).join('')+(home?returnRow(home,r?.legs.find(l=>l.id===RETURN_ID),!todo.length):'')+(t.returnedAt?'<div class="row return-row"><span class="num">✓</span><div><h3>Tornada al local</h3><p>Confirmada · '+clock(t.returnedAt)+'</p></div></div>':'' )||'<div class="empty">'+(local?'Afegeix la primera parada o tria un lloc habitual.':'Esperant parades del local.')+'</div>')
   $('#info').textContent=[translate(state.notice),!state.maps&&mapsKey===''?'Cal configurar TRANSPORT_MAPS_KEY per veure el mapa.':'',r?'Google · '+(!t.start&&r.departureAt?'Sortida '+etaClock(r.departureAt)+' · ':'')+duration(r.seconds*1000)+' de conducció amb trànsit'+(r.serviceSeconds?' · '+mins(r.serviceSeconds)+' de servei':'')+(r.waitSeconds?' · '+mins(r.waitSeconds)+' d’espera':'')+(!t.start&&r.generatedAt?' · Previsió calculada '+etaClock(r.generatedAt):'')+'.':'',!local?'Mantén la pantalla oberta. Utilitza els controls només amb el vehicle aturat.':''].filter(Boolean).join(' ')
   $('#camera').hidden=!t.start||!!t.end
   $('#toggle').textContent=local?(viewing?'Tanca el vídeo':'En directe'):(stream?'Atura l’emissió':'Comparteix la càmera')
   $('#toggle').disabled=false
   $('#toggle').classList.toggle('danger',!!stream)
   $('#camnote').textContent=stream?(Date.now()-requestedAt<16000?'Emetent al local · sense àudio':'Càmera preparada · esperant el local'):local?(viewing?'Vista en directe · '+(Date.now()-frameAt<5000?'rebent imatges':'esperant emissió'):'El conductor ha d’activar la càmera des del mòbil.'):''
-  renderNavigation(r,todo)
+  renderNavigation(r,navTodo)
   if(state.maps)draw()
 }
 $('#search').oninput=render
@@ -256,11 +265,15 @@ document.onclick=async e=>{
       tab=name;render()
       if(tab==='history'){
         const trips=await api('history')
-        html('#history',trips.map(t=>'<article><details><summary class="bar">'+day(t.created)+' · '+clock(t.start)+' – '+clock(t.end)+' · '+km(t.meters)+' ▾</summary>'+t.stops.map((s,i)=>stopRow(s,i,true)).join('')+'</details></article>').join('')||'<p>Encara no hi ha rutes tancades.</p>')
+        html('#history',trips.map(t=>'<article><details><summary class="bar">'+day(t.created)+' · '+clock(t.start)+' – '+clock(t.end)+' · '+km(t.meters)+(t.returnedAt?' · Tornada confirmada':'')+' ▾</summary>'+t.stops.map((s,i)=>stopRow(s,i,true)).join('')+'</details></article>').join('')||'<p>Encara no hi ha rutes tancades.</p>')
       }
     }
     if(!a)return
-    if(!local&&document.body.classList.contains('driving')&&!['nav-map','nav-steps','voice','follow'].includes(a))return
+    if(!local&&document.body.classList.contains('driving')&&!['nav-map','nav-steps','voice','follow','fullscreen'].includes(a))return
+    if(a==='fullscreen'){await toggleExpanded();return}
+    if(a==='cancelPin'){cancelPin();return}
+    if(a==='locatePlace'){locatePlace(id);return}
+    if(a==='pinPlace'){startPin(id);return}
     if(['add','use','place','edit'].includes(a))return editor(a,id)
     if(['remove','removePlace','finish'].includes(a)&&!confirm(b.textContent+' · Ho confirmes?'))return
     b.disabled=true
@@ -270,7 +283,7 @@ document.onclick=async e=>{
       render();if(navView==='map'&&map){google.maps.event.trigger(map,'resize');signature=null;draw()}
       return
     }
-    if(a==='follow'){followGPS=!followGPS;draw();renderNavigation(routeMatches(state.trip,state.route)?state.route:null,orderedStops(state.trip.stops,state.route));return}
+    if(a==='follow'){followGPS=!followGPS;draw();renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress));return}
     if(a==='voice'){toggleVoice();return}
     if(a==='plan_start'){await action(a,{plannedStart:$('#planned-start').value});await sync();return}
     if(a==='gps'){
@@ -320,7 +333,7 @@ function startGPS(){
     if(local||watch===null||!state||state.trip.end)return
     const {latitude:lat,longitude:lng,accuracy,heading,speed}=coords
     if(!Number.isFinite(accuracy)||accuracy>60){
-      if(!gpsFix||Date.now()-gpsFix.at>15000)renderNavigation(routeMatches(state.trip,state.route)?state.route:null,orderedStops(state.trip.stops,state.route))
+      if(!gpsFix||Date.now()-gpsFix.at>15000)renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress))
       return
     }
     const at=timestamp||Date.now()
@@ -329,7 +342,7 @@ function startGPS(){
     const measured=Number.isFinite(speed)?speed:previous&&at>previous.at?travel/((at-previous.at)/1000):null
     moving=measured===null||measured>1.5
     gpsFix={lat,lng,accuracy,heading:Number.isFinite(heading)?heading:null,speed:measured,at}
-    renderNavigation(routeMatches(state.trip,state.route)?state.route:null,orderedStops(state.trip.stops,state.route))
+    renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress))
     if(state.maps)draw()
     if(Date.now()-last<5000)return
     last=Date.now()
@@ -351,7 +364,7 @@ function toggleVoice(){
   voice=!voice;spoken='';voiceDistance=Infinity
   if(!voice)window.speechSynthesis.cancel()
   else if(navResult&&!navResult.offRoute){const u=new SpeechSynthesisUtterance('Indicacions de veu activades');u.lang='ca-ES';window.speechSynthesis.speak(u)}
-  renderNavigation(routeMatches(state.trip,state.route)?state.route:null,orderedStops(state.trip.stops,state.route))
+  renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress))
 }
 function speakInstruction(result,legId){
   if(!voice||navView!=='steps'||!window.speechSynthesis||result.offRoute)return
@@ -365,7 +378,7 @@ function speakInstruction(result,legId){
 function renderNavigation(r,todo){
   const t=state.trip,driver=!local,active=driver&&!!t.start&&!t.end
   const fix=gpsFix&&Date.now()-gpsFix.at<=15000?gpsFix:null
-  const stepsView=driver&&navView==='steps'
+  const stepsView=driver&&navView==='steps'&&!t.end
   const restricted=active&&watch!==null&&(!fix||moving)
   document.body.classList.toggle('driving',restricted)
   $('#mode').disabled=modeChanging||restricted
@@ -382,7 +395,7 @@ function renderNavigation(r,todo){
   $('#map-frame').hidden=stepsView
   $('#voice-controls').hidden=!stepsView||!active
   $('#map-controls').hidden=!driver||!active||!map||stepsView
-  $('#nav-destination').hidden=!driver||!next
+  $('#nav-destination').hidden=!next||(!driver&&!isExpanded())
   $('#follow').textContent=followGPS?'Vista general':'Centra el GPS'
   $('#follow').setAttribute('aria-pressed',String(followGPS))
   $('#voice').textContent=voice?'Veu: activada':'Veu: desactivada'
@@ -412,12 +425,12 @@ function renderNavigation(r,todo){
       }else{
         offSince=0;navOffset=result.offset
         icon=maneuverIcon(result.maneuver);meters=formatDistance(result.maneuverDistance);instruction=result.instruction
-        if(result.remaining<35){instruction='Arribada a la parada';icon='◎';meters=formatDistance(result.remaining)}
+        if(result.remaining<35){instruction=next.return?'Arribada al local':'Arribada a la parada';icon='◎';meters=formatDistance(result.remaining)}
         speakInstruction({...result,instruction},leg.id)
       }
     }else{instruction='Segueix la ruta marcada al mapa';warning=true}
   }
-  $('#nav-status').textContent=!next?'No hi ha parades pendents':next.arrived?(waitingHere?'Espera fins a les '+etaClock(targetLeg.eta):'A la parada'):!t.start?'Ruta preparada':watch===null?'Activa el GPS per navegar':!fix?'Senyal GPS imprecís o absent':!r?'Calculant la ruta amb trànsit…':navResult?.offRoute?'Fora de ruta · actualitzant el recorregut…':'Ruta actualitzada · '+todo.length+' parades pendents'
+  $('#nav-status').textContent=!next?'No hi ha parades pendents':next.arrived?(waitingHere?'Espera fins a les '+etaClock(targetLeg.eta):'A la parada'):!t.start?'Ruta preparada':watch===null?'Activa el GPS per navegar':!fix?'Senyal GPS imprecís o absent':!r?'Calculant la ruta amb trànsit…':navResult?.offRoute?'Fora de ruta · actualitzant el recorregut…':next.return?'Tornada al local · ruta actualitzada':'Ruta actualitzada · '+todo.filter(s=>!s.return).length+' parades pendents'
   $('#maneuver-icon').textContent=icon
   $('#maneuver-distance').textContent=meters
   $('#maneuver-instruction').textContent=instruction
@@ -426,30 +439,170 @@ function renderNavigation(r,todo){
     const remaining=stepsView&&navResult&&!navResult.offRoute&&leg?.id===next.id?navResult.remaining:targetLeg?.meters
     const eta=targetLeg?'Arribada prevista '+etaClock(targetLeg.arrivalAt??targetLeg.eta):'Esperant el càlcul de ruta'
     const progress=remaining!==undefined?' · '+formatDistance(remaining):''
-    html('#nav-destination','<small>Propera parada</small>'+details(next)+'<div class="eta">'+eta+progress+'</div>'+(!next.arrived||waitingHere?legStatus(targetLeg):'')+'<div class="buttons">'+(t.start&&!t.end?(next.arrived?btn('done','✓ Completa la parada',next.id,'primary'):btn('arrive','He arribat',next.id,'primary')):'')+'</div>')
+    html('#nav-destination','<small>'+(next.return?'Destinació final':'Propera parada')+'</small>'+details(next)+'<div class="eta">'+eta+progress+'</div>'+(!next.arrived||waitingHere?legStatus(targetLeg):'')+'<div class="buttons">'+(t.start&&!t.end?(next.return?btn('finish','He tornat al local · tanca la ruta','','primary'):next.arrived?btn('done','✓ Completa la parada',next.id,'primary'):btn('arrive','He arribat',next.id,'primary')):'')+'</div>')
   }
+}
+
+// A single navigation surface; the EEA terms require map and route steps to stay in separate views.
+const navCard=$('#navigation-card')
+function isExpanded(){return document.fullscreenElement===navCard||navCard.classList.contains('nav-expanded')}
+function refreshExpanded(){
+  const expanded=isExpanded()
+  document.body.classList.toggle('nav-expanded',expanded)
+  $('#nav-fullscreen').setAttribute('aria-pressed',String(expanded))
+  $('#nav-fullscreen').innerHTML=expanded?'× <span>Surt de la pantalla completa</span>':'⛶ <span>Pantalla completa</span>'
+  $('#nav-fullscreen').setAttribute('aria-label',expanded?'Surt de la pantalla completa':'Pantalla completa')
+  if(state&&tab==='route')renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,state.route,baseAddress))
+  setTimeout(()=>{if(map&&tab==='route'&&navView==='map'){google.maps.event.trigger(map,'resize');signature=null;draw()}},100)
+}
+function exitExpanded(){
+  if(!isExpanded())return
+  navCard.classList.remove('nav-expanded')
+  if(document.fullscreenElement===navCard)document.exitFullscreen?.().catch(()=>{})
+  refreshExpanded()
+}
+async function toggleExpanded(){
+  if(isExpanded()){exitExpanded();return}
+  try{
+    if(!navCard.requestFullscreen)throw Error('Pantalla completa no disponible')
+    await navCard.requestFullscreen()
+  }catch{navCard.classList.add('nav-expanded')}
+  refreshExpanded()
+}
+document.addEventListener('fullscreenchange',refreshExpanded)
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&isExpanded())exitExpanded()})
+
+// Both maps share the same Maps JavaScript API script and existing restricted browser key.
+function ensureMaps(){
+  if(window.google?.maps?.Map)return true
+  if(loading||!state?.maps)return false
+  loading=true
+  const script=document.createElement('script')
+  window.initMap=()=>{loading=false;if(state)render()}
+  window.gm_authFailure=()=>{notify('Google Maps no autoritzat · comprova la clau i les restriccions');$('#places-map-status').textContent='Google Maps no autoritzat'}
+  script.src='https://maps.googleapis.com/maps/api/js?loading=async&libraries=geometry,geocoding&language=ca&region=ES&callback=initMap&key='+encodeURIComponent(state.maps)
+  script.onerror=()=>{loading=false;script.remove();notify('No s’ha pogut carregar Google Maps')}
+  document.head.append(script)
+  return false
+}
+let placesMap,placeInfo,placeSignature='',visiblePlaces=[],placeMarkers=new Map(),pinTarget=null,geocoder,geocoding=false
+const geocoded=new Map()
+function pointForPlace(s){
+  const p=s.pin?.address===s.address?s.pin:geocoded.get(s.address)?.point
+  return p&&Number.isFinite(p.lat)&&Number.isFinite(p.lng)?p:null
+}
+function drawPlaces(places){
+  visiblePlaces=places
+  if(!ensureMaps()){
+    $('#places-map-status').textContent=mapsKey===''?'Cal configurar la clau de Google Maps.':'Carregant Google Maps…'
+    return
+  }
+  if(!placesMap){
+    $('#places-map').className='loaded'
+    placesMap=new google.maps.Map($('#places-map'),{center:{lat:41.38,lng:2.16},zoom:11,streetViewControl:false,mapTypeControl:false,fullscreenControl:true})
+    placeInfo=new google.maps.InfoWindow()
+    placesMap.addListener('click',async e=>{
+      if(!pinTarget||!e.latLng)return
+      const target=pinTarget,place=state.places.find(s=>s.id===target.id)
+      if(!place||place.address!==target.address){cancelPin();notify('L’adreça ha canviat');return}
+      if(!confirm('Desar aquesta ubicació per a '+place.name+'?'))return
+      try{
+        await action('place_pin',{id:place.id,address:place.address,lat:e.latLng.lat(),lng:e.latLng.lng()})
+        cancelPin();placeSignature='';await sync()
+      }catch(error){notify(error.message)}
+    })
+  }
+  if(pinTarget&&!places.some(s=>s.id===pinTarget.id&&s.address===pinTarget.address))cancelPin()
+  const key=JSON.stringify(places.map(s=>[s.id,s.name,s.address,s.pin]))
+  if(placeSignature!==key){placeSignature=key;updatePlaceMarkers(true)}
+  resolvePlaces()
+}
+function placeStatus(){
+  if(pinTarget)return
+  const found=visiblePlaces.filter(pointForPlace).length
+  const missing=visiblePlaces.length-found
+  const pending=visiblePlaces.some(s=>!pointForPlace(s)&&!geocoded.has(s.address))
+  const denied=visiblePlaces.some(s=>!pointForPlace(s)&&geocoded.get(s.address)?.status==='REQUEST_DENIED')
+  $('#places-map-status').textContent=found+' de '+visiblePlaces.length+' llocs al mapa'+(pending?' · Cercant adreces…':missing?' · '+missing+' sense ubicació. '+(denied?'Activa Geocoding API o situa’ls manualment.':'Revisa l’adreça o situa’ls manualment.'):'')
+}
+function updatePlaceMarkers(fit=false){
+  if(!placesMap||tab!=='places')return
+  const bounds=new google.maps.LatLngBounds(),ids=new Set(visiblePlaces.map(s=>s.id))
+  for(const [id,m] of placeMarkers)if(!ids.has(id)){m.setMap(null);placeMarkers.delete(id)}
+  for(const s of visiblePlaces){
+    const p=pointForPlace(s),m=placeMarkers.get(s.id)
+    if(!p){if(m){m.setMap(null);placeMarkers.delete(s.id)};continue}
+    bounds.extend(p)
+    if(m){m.setPosition(p);m.setTitle(s.name);continue}
+    const marker=new google.maps.Marker({map:placesMap,position:p,title:s.name,icon:{path:google.maps.SymbolPath.CIRCLE,scale:9,fillColor:'#c4470d',fillOpacity:1,strokeColor:'#fff',strokeWeight:2}})
+    marker.addListener('click',()=>{if(!pinTarget)locatePlace(s.id,false)})
+    placeMarkers.set(s.id,marker)
+  }
+  if(fit&&!pinTarget&&!bounds.isEmpty()){
+    if(placeMarkers.size===1){placesMap.setCenter(bounds.getCenter());placesMap.setZoom(15)}
+    else placesMap.fitBounds(bounds,60)
+  }
+  placeStatus()
+}
+async function resolvePlaces(){
+  if(geocoding||tab!=='places'||!placesMap)return
+  geocoding=true
+  try{
+    if(!geocoder)geocoder=new google.maps.Geocoder()
+    // Resolve only the visible list, one request at a time; don't repeat on sync.
+    while(tab==='places'){
+      const s=visiblePlaces.find(s=>!pointForPlace(s)&&!geocoded.has(s.address))
+      if(!s)break
+      const result=await new Promise(resolve=>{const request=geocoder.geocode({address:s.address,region:'ES'},(results,status)=>{
+        const first=results?.[0],location=first?.geometry?.location
+        resolve(status==='OK'&&location&&!first.partial_match?{point:{lat:location.lat(),lng:location.lng()},status}:{status})
+      });request?.catch(()=>resolve({status:'ZERO_RESULTS'}))})
+      geocoded.set(s.address,result)
+      if(result.status==='REQUEST_DENIED'||result.status==='OVER_QUERY_LIMIT'){
+        for(const p of visiblePlaces)if(!pointForPlace(p)&&!geocoded.has(p.address))geocoded.set(p.address,{status:result.status})
+      }
+      updatePlaceMarkers(true)
+      if(result.status==='REQUEST_DENIED'||result.status==='OVER_QUERY_LIMIT')break
+    }
+  }catch{for(const s of visiblePlaces)if(!pointForPlace(s)&&!geocoded.has(s.address))geocoded.set(s.address,{status:'REQUEST_DENIED'});placeStatus()}
+  finally{geocoding=false}
+}
+function locatePlace(id,center=true){
+  const s=visiblePlaces.find(p=>p.id===id),m=placeMarkers.get(id)
+  if(!s||!m){notify('Lloc sense ubicació · revisa l’adreça o situa’l manualment');return}
+  if(center){placesMap.panTo(m.getPosition());placesMap.setZoom(Math.max(15,placesMap.getZoom()||0));$('#places-map-card').scrollIntoView({block:'nearest',behavior:'smooth'})}
+  placeInfo.setContent('<strong>'+esc(s.name)+'</strong><div>'+esc(s.address)+'</div>')
+  placeInfo.open({map:placesMap,anchor:m})
+}
+function startPin(id){
+  const s=visiblePlaces.find(p=>p.id===id)
+  if(!s||!placesMap){notify('Espera que es carregui Google Maps');return}
+  pinTarget={id,address:s.address}
+  placeInfo.close()
+  const p=pointForPlace(s)
+  if(p){placesMap.panTo(p);placesMap.setZoom(16)}
+  placesMap.setOptions({draggableCursor:'crosshair'})
+  $('#places-map-status').textContent='Fes clic al mapa per situar '+s.name
+  $('#places-pin-cancel').hidden=false
+  $('#places-map-card').scrollIntoView({block:'nearest',behavior:'smooth'})
+}
+function cancelPin(){
+  pinTarget=null
+  placesMap?.setOptions({draggableCursor:null})
+  $('#places-pin-cancel').hidden=true
+  placeStatus()
 }
 
 let map,van,line,pins=[],loading=false,signature,followed=false
 function draw(){
-  if(!state||(!local&&navView==='steps'))return
+  if(!state||tab!=='route'||(!local&&navView==='steps'))return
+  if(!ensureMaps())return
   if(!map){
-    if(loading||!state.maps)return
-    loading=true
-    const script=document.createElement('script')
-    window.initMap=()=>{
-      $('#map').className='loaded'
-      map=new google.maps.Map($('#map'),{center:{lat:41.38,lng:2.16},zoom:12,streetViewControl:false,mapTypeControl:false,fullscreenControl:true,gestureHandling:'greedy'})
-      new google.maps.TrafficLayer().setMap(map)
-      van=new google.maps.Marker({map,title:'Furgoneta',zIndex:1000,icon:{path:google.maps.SymbolPath.FORWARD_CLOSED_ARROW,scale:7,rotation:0,fillColor:'#c4470d',fillOpacity:1,strokeColor:'#fff',strokeWeight:2}})
-      map.addListener('dragstart',()=>{if(!local&&watch!==null){followGPS=false;renderNavigation(routeMatches(state.trip,state.route)?state.route:null,orderedStops(state.trip.stops,state.route))}})
-      draw();render()
-    }
-    window.gm_authFailure=()=>{notify('Google Maps no autoritzat · comprova la clau i les restriccions')}
-    script.src='https://maps.googleapis.com/maps/api/js?loading=async&libraries=geometry&language=ca&region=ES&callback=initMap&key='+encodeURIComponent(state.maps)
-    script.onerror=()=>{loading=false;notify('No s’ha pogut carregar Google Maps')}
-    document.head.append(script)
-    return
+    $('#map').className='loaded'
+    map=new google.maps.Map($('#map'),{center:{lat:41.38,lng:2.16},zoom:12,streetViewControl:false,mapTypeControl:false,fullscreenControl:false,gestureHandling:'greedy'})
+    new google.maps.TrafficLayer().setMap(map)
+    van=new google.maps.Marker({map,title:'Furgoneta',zIndex:1000,icon:{path:google.maps.SymbolPath.FORWARD_CLOSED_ARROW,scale:7,rotation:0,fillColor:'#c4470d',fillOpacity:1,strokeColor:'#fff',strokeWeight:2}})
+    map.addListener('dragstart',()=>{if(!local&&watch!==null){followGPS=false;renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress))}})
   }
   const r=routeMatches(state.trip,state.route)?state.route:null
   const p=!local&&watch!==null?(gpsFix&&Date.now()-gpsFix.at<=15000?gpsFix:null):state.trip.position
@@ -468,7 +621,7 @@ function draw(){
     if(r?.line){
       const path=google.maps.geometry.encoding.decodePath(r.line)
       line=new google.maps.Polyline({map,path,strokeColor:'#d6510c',strokeOpacity:.96,strokeWeight:6})
-      pins=r.legs.map((l,i)=>new google.maps.Marker({map,position:{lat:l.lat,lng:l.lng},label:{text:String(i+1),color:'#fff',fontWeight:'700'},title:state.trip.stops.find(s=>s.id===l.id)?.name,icon:{path:google.maps.SymbolPath.CIRCLE,scale:13,fillColor:'#b8440d',fillOpacity:1,strokeColor:'#fff',strokeWeight:2}}))
+      pins=r.legs.map((l,i)=>new google.maps.Marker({map,position:{lat:l.lat,lng:l.lng},label:{text:l.id===RETURN_ID?'L':String(i+1),color:'#fff',fontWeight:'700'},title:l.id===RETURN_ID?'Tornada al local':state.trip.stops.find(s=>s.id===l.id)?.name,icon:{path:google.maps.SymbolPath.CIRCLE,scale:13,fillColor:l.id===RETURN_ID?'#59372a':'#b8440d',fillOpacity:1,strokeColor:'#fff',strokeWeight:2}}))
     }
     fitOverview(p,r,follow)
   }else if(newMode&&!follow)fitOverview(p,r,false)
@@ -492,7 +645,7 @@ function stopCamera(){
   channel?.stop();channel=null;viewing=false;requestedAt=frameAt=0
   feed.hidden=true;feed.removeAttribute('src')
 }
-function stopMedia(){stopGPS();stopCamera()}
+function stopMedia(){exitExpanded();stopGPS();stopCamera()}
 function joinCamera(){
   channel?.stop()
   channel=new CameraChannel(state.trip.id,local?'local':'driver',(event,payload)=>{

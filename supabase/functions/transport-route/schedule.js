@@ -91,7 +91,8 @@ export function candidateOrders(stops,baseline,origin,departure,max=5){
     const d=direct(positions[a],positions[b]);return d===null?typical:Math.max(60,d/speed)}
   const windows=stops.map(s=>windowsFor(s,date))
   const arrived=stops.map((s,i)=>s.arrived?i:-1).filter(i=>i>=0)
-  const priority=(x,y)=>x.conflicts-y.conflicts||x.appointmentConflicts-y.appointmentConflicts||x.late-y.late||x.time-y.time||x.drive-y.drive
+  const returnTravel=node=>{const d=direct(positions[node.last],baseline.returnLeg);return d===null?0:d/speed}
+  const priority=(x,y)=>x.conflicts-y.conflicts||x.appointmentConflicts-y.appointmentConflicts||x.late-y.late||(x.time+1000*returnTravel(x))-(y.time+1000*returnTravel(y))||x.drive-y.drive
   let beam=[{order:[],mask:0,time:departure,conflicts:0,appointmentConflicts:0,late:0,drive:0,last:n}]
   for(let depth=0;depth<n;depth++){
     const expanded=[]

@@ -30,7 +30,7 @@ Deno.serve(async req=>{
   if(input.action==="config"){
     try{
       await rpc("transport_state",anon,auth,{});
-      return json({maps:Deno.env.get("TRANSPORT_MAPS_KEY")||""});
+      return json({maps:Deno.env.get("TRANSPORT_MAPS_KEY")||"",baseAddress:Deno.env.get("TRANSPORT_BASE_ADDRESS")||""});
     }catch{return json({error:"Accés no autoritzat"},403);}
   }
   let claim:any;
@@ -42,15 +42,19 @@ Deno.serve(async req=>{
   const p=claim.trip.position;
   const base=Deno.env.get("TRANSPORT_BASE_ADDRESS");
   const key=Deno.env.get("TRANSPORT_ROUTES_KEY");
-  const start=p&&Date.now()-p.at<90000?{location:{latLng:{latitude:p.lat,longitude:p.lng}}}:!claim.trip.start&&base?{address:base}:null;
+  const lastCompleted=claim.trip.stops.filter((s:any)=>s.done).sort((a:any,b:any)=>b.done-a.done)[0];
+  const estimatedOrigin=lastCompleted?.address||base;
+  const start=p&&Date.now()-p.at<90000?{location:{latLng:{latitude:p.lat,longitude:p.lng}}}:estimatedOrigin?{address:estimatedOrigin}:null;
   let result=null, message="";
   if(!key)message="Cal configurar Routes API";
+  else if(!base)message="Cal configurar TRANSPORT_BASE_ADDRESS per calcular la tornada";
+  else if(claim.stops.length>25)message="Màxim de 25 parades pendents més la tornada al local";
   else if(!start)message="Esperant el GPS o l’adreça del local";
   else {
     try {
       const planned=!claim.trip.start&&typeof claim.trip.plannedStart==="string"?claim.trip.plannedStart.split("T"):null;
       const departure=planned?Math.max(Date.now(),localTimestamp(planned[0],planned[1])||0):Date.now();
-      result=await plan(start,claim.stops,key,fetch,departure);
+      result=await plan(start,claim.stops,key,fetch,departure,base);
       message=result.conflicts?`Atenció: ${result.conflicts} parada(es) no encaixen dins l’horari previst. Revisa-les.`:result.partial?"Comparació parcial de destinacions":"";
     }catch{message="Sense ruta · revisa les adreces i la clau de Routes";}
   }

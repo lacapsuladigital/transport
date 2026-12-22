@@ -217,3 +217,40 @@ test('Sortida prevista: Google rep la data futura i els horaris empren el dia de
   assert.equal(result.departureAt,departure)
   assert.ok(result.legs[0].eta>=departure)
 })
+
+import {navigationStops,RETURN_ID} from './docs/navigation.js'
+test('Tornada: la base és la destinació fixa, amb horaris i distància de retorn inclosos',async()=>{
+  const calls=[]
+  const result=await plan({address:'Base'},[shop,delivery],'mock',mockRoutes((a,b)=>a==='Base'&&b==='Delivery'?1200:a==='Base'?300:600,calls),at('09:15'),'Base')
+  assert.deepEqual(result.legs.map(l=>l.id),['delivery','shop',RETURN_ID])
+  assert.ok(calls.every(c=>c.at(-1)==='Base'))
+  assert.equal(result.returnId,RETURN_ID)
+  assert.equal(result.conflicts,0)
+  assert.equal(result.finishAt,at('10:15'))
+  assert.equal(result.meters,24000)
+  assert.equal(result.legs.at(-1).serviceSeconds,0)
+  const trip={stops:[delivery,shop]}
+  assert.equal(routeMatches(trip,result),true)
+  assert.deepEqual(navigationStops(trip,result).map(s=>s.id),['delivery','shop',RETURN_ID])
+  assert.equal(routeMatches(trip,{...result,legs:[result.legs.at(-1),...result.legs.slice(0,-1)]}),false)
+})
+test('Tornada: després de completar totes les parades es calcula i navega fins al local',async()=>{
+  const result=await plan({location:{latLng:{latitude:41,longitude:2}}},[],'mock',mockRoutes(()=>900),at('12:00'),'Base')
+  const trip={start:at('09:00'),stops:[{...shop,done:at('11:55')}]}
+  assert.deepEqual(result.legs.map(l=>l.id),[RETURN_ID])
+  assert.equal(result.finishAt,at('12:15'))
+  assert.equal(routeMatches(trip,result),true)
+  assert.deepEqual(navigationStops(trip,result).map(s=>s.id),[RETURN_ID])
+  assert.equal(navigationStops({...trip,end:at('12:15')},result).length,0)
+  assert.equal(routeMatches({...trip,stops:[...trip.stops,delivery]},result),false)
+})
+test('Tornada: els itineraris llargs mantenen el retorn i un pressupost de sis consultes',async()=>{
+  const calls=[]
+  const stops=[shop,delivery,...['A','B','C'].map(id=>({id,address:id}))]
+  const result=await plan({address:'Base'},stops,'mock',mockRoutes(()=>600,calls),at('09:10'),'Base')
+  assert.equal(result.legs.length,6)
+  assert.equal(result.legs.at(-1).id,RETURN_ID)
+  assert.ok(calls.length<=6&&calls.every(c=>c.at(-1)==='Base'))
+  assert.equal(result.conflicts,0)
+  await assert.rejects(plan({address:'Base'},Array.from({length:26},(_,i)=>({id:String(i),address:String(i)})),'mock',mockRoutes(()=>60),at('09:00'),'Base'),/25/)
+})

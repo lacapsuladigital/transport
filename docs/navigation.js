@@ -18,9 +18,19 @@ export function orderedStops(stops,route){
   const rank=new Map((route?.legs||[]).map((l,i)=>[l.id,i]))
   return stops.filter(s=>!s.done).sort((a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity))
 }
+export const RETURN_ID='__base__'
+export function navigationStops(trip,route,baseAddress=''){
+  const pending=orderedStops(trip.stops,route)
+  if(!trip.end&&(trip.stops.length||trip.start))pending.push({
+    id:RETURN_ID,name:'Tornada al local',address:route?.returnAddress||baseAddress||'Adreça del local pendent de configurar',return:true
+  })
+  return pending
+}
 export function routeMatches(trip,route){
   const pending=trip.stops.filter(s=>!s.done)
-  return !!route&&Array.isArray(route.legs)&&pending.length===route.legs.length&&pending.every(s=>route.legs.some(l=>l.id===s.id))
+  if(!route||!Array.isArray(route.legs))return false
+  const returning=route.returnId===RETURN_ID
+  return pending.length+Number(returning)===route.legs.length&&(!returning||route.legs.at(-1)?.id===RETURN_ID)&&pending.every(s=>route.legs.some(l=>l.id===s.id))
 }
 export function buildLeg(leg){
   let total=0;const segments=[],steps=[]
