@@ -73,3 +73,16 @@ test('La cuenta team puede seleccionar cualquiera de los dos modos',()=>{
   assert.equal(effectiveMode('driver','local'),'driver')
   assert.equal(effectiveMode('local','driver'),'local')
 })
+
+import {addressFields,formatAddress} from './docs/address.js'
+test('Dirección estructurada: cinco campos, CP de 5 dígitos y conservación de anteriores',()=>{
+  const values={via:'Carrer',street:'de la Pau',number:'12',postalCode:'08850',city:'Gavà'}
+  const address='Carrer de la Pau, 12, 08850 Gavà, España'
+  assert.equal(formatAddress(values),address)
+  assert.equal(formatAddress({...values,postalCode:'8850'}),'')
+  assert.equal(formatAddress({...values,number:'s/n'}),'Carrer de la Pau, s/n, 08850 Gavà, España')
+  assert.deepEqual(addressFields({...values,address}),{fields:values,legacy:''})
+  assert.deepEqual(addressFields({address}),{fields:values,legacy:address})
+  assert.equal(addressFields({address:'Carrer de la Pau 12, Gavà'}).fields.postalCode,'')
+  assert.equal(addressFields({address:'Dirección antigua'}).legacy,'Dirección antigua')
+})

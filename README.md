@@ -41,6 +41,7 @@ La función obtiene las claves desde Supabase y entrega la clave de navegador ú
 
 ## Funcionamiento
 
+- Para paradas y frecuentados, la dirección se introduce en cinco campos (vía, nombre de la vía, número, código postal de cinco dígitos y población). El servidor forma la dirección completa de España para Maps y Routes. Las fichas anteriores conservan sus direcciones; al editarlas se muestra el texto original y se pide revisar los campos. En instalaciones previas se aplica `supabase/structured-addresses.sql`.
 - Ambos perfiles reciben los cambios mediante consultas a Supabase cada tres segundos. Los datos se guardan en Postgres. El perfil del local gestiona las paradas, los frecuentados y el historial; el conductor puede empezar el recorrido, compartir el GPS y marcar las entregas.
 - El GPS se envía hasta una vez cada cinco segundos y el servidor descarta saltos. Solo un dispositivo puede compartir GPS por ruta a la vez; tras detenerlo o pasar 30 segundos sin señal puede tomar el relevo otro móvil. Los kilómetros recorridos son estimaciones, no odómetro.
 - Google recalcula el itinerario al cambiar las paradas y cada dos minutos durante el viaje, cuando al menos un perfil está conectado. Solo se concede un cálculo simultáneo. Compara hasta seis destinos finales y ordena las paradas intermedias teniendo en cuenta el tráfico. Si hay más de seis, fija la última pendiente para reducir consultas. La optimización no garantiza un óptimo global. Waze abre la navegación por destino; no ofrece un feed público de rutas y tiempos para combinarlo con Google.

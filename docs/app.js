@@ -1,3 +1,4 @@
+import {addressFields,addressKeys,formatAddress} from './address.js'
 import {effectiveMode} from './mode.js'
 import {api,signedIn,clearSession,CameraChannel} from './backend.js'
 const $=s=>document.querySelector(s)
@@ -153,7 +154,20 @@ function render(){
 }
 $('#search').oninput=render
 const form=$('#edit')
-const fill=s=>['name','address','phone','contact','notes'].forEach(k=>form.elements[k].value=s?.[k]||'')
+function previewAddress(){
+  const address=formatAddress(Object.fromEntries(new FormData(form)))
+  $('#address-preview').hidden=!address
+  $('#address-preview').textContent=address
+}
+const fill=s=>{
+  const {fields,legacy}=addressFields(s)
+  for(const k of ['name','phone','contact','notes'])form.elements[k].value=s?.[k]||''
+  for(const k of addressKeys)form.elements[k].value=fields[k]
+  $('#legacy-address').hidden=!legacy
+  $('#legacy-address').textContent=legacy?'Dirección anterior: '+legacy+'. Revisa los campos antes de guardar.':''
+  previewAddress()
+}
+form.addEventListener('input',previewAddress)
 $('#pick').onchange=e=>fill(state.places.find(p=>p.id===e.target.value))
 $('#close').onclick=()=>$('dialog').close()
 function editor(a,id){
@@ -164,11 +178,13 @@ function editor(a,id){
   $('#pick').innerHTML='<option value="">Lugar nuevo</option>'+state.places.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')
   $('#remember').hidden=place
   if(a==='use')$('#pick').value=id
-  if(id)fill((a==='edit'?state.trip.stops:state.places).find(p=>p.id===id))
+  fill(id?(a==='edit'?state.trip.stops:state.places).find(p=>p.id===id):null)
   $('dialog').showModal()
   form.onsubmit=async e=>{
     e.preventDefault()
     const data=Object.fromEntries(new FormData(form))
+    data.address=formatAddress(data)
+    if(!data.address){notify('Revisa la dirección y el código postal de 5 dígitos');return}
     $('#submit').disabled=true
     try{
       if(!place&&$('#star').checked){await action('place',data);$('#star').checked=false}

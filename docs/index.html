@@ -32,7 +32,18 @@
 <div class="bar"><h2 id="heading"></h2><button type="button" id="close" aria-label="Cerrar">✕</button></div>
 <label id="chooser">Frecuentados<select id="pick"></select></label>
 <label>Nombre del lugar<input name="name" required maxlength="140" placeholder="Empresa o punto de entrega"></label>
-<label>Dirección completa<input name="address" required maxlength="300" placeholder="Calle, número y municipio"></label>
+<fieldset class="address-fields">
+<legend>Dirección</legend>
+<p id="legacy-address" class="legacy-address" hidden></p>
+<div class="address-line">
+<label>Vía<input name="via" list="vias" required maxlength="40" placeholder="Carrer"></label>
+<label>Nombre de la vía<input name="street" required maxlength="140" placeholder="de la Pau"></label>
+</div>
+<datalist id="vias"><option value="Carrer"><option value="Calle"><option value="Avinguda"><option value="Avenida"><option value="Passeig"><option value="Paseo"><option value="Plaça"><option value="Plaza"><option value="Ronda"><option value="Carretera"><option value="Camí"><option value="Camino"><option value="Passatge"><option value="Pasaje"><option value="Rambla"><option value="Travessera"><option value="Travesía"><option value="Polígono industrial"><option value="Via"></datalist>
+<div class="pair"><label>Número<input name="number" required maxlength="30" placeholder="12 / s/n"></label><label>Código postal<input name="postalCode" type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required placeholder="08001"></label></div>
+<label>Población<input name="city" required maxlength="100" placeholder="Barcelona"></label>
+<p id="address-preview" class="address-preview" hidden></p>
+</fieldset>
 <div class="pair"><label>Contacto<input name="contact" required maxlength="120"></label><label>Teléfono<input name="phone" type="tel" required maxlength="50"></label></div>
 <label>Observaciones<textarea name="notes" rows="3" maxlength="500" placeholder="Dejar el material en recepción"></textarea></label>
 <label id="remember"><input type="checkbox" id="star"> Guardar también en frecuentados</label>

@@ -1,5 +1,22 @@
 -- Run only against a fresh or test Transport database; rolled back.
 begin;
+do $$
+declare a jsonb:='{"name":"Estudio","contact":"Recepción","phone":"123","via":"Carrer","street":"de la Pau","number":"12","postalCode":"08850","city":"Gavà","address":"Incorrecta"}';
+r jsonb;
+begin
+ r:=transport_private.record(a);
+ if r->>'address'<>'Carrer de la Pau, 12, 08850 Gavà, España' or r->>'postalCode'<>'08850' then raise exception 'Dirección estructurada incorrecta'; end if;
+ begin
+  perform transport_private.record(a||'{"postalCode":"085"}'::jsonb);
+  raise exception 'CP inválido aceptado';
+ exception when invalid_parameter_value then null;
+ end;
+ begin
+  perform transport_private.record(a-'city');
+  raise exception 'Dirección incompleta aceptada';
+ exception when invalid_parameter_value then null;
+ end;
+end $$;
 insert into auth.users(id,email) values
  ('d48c1c38-62ba-4e31-906a-7ac1c9e71001','transport-test-local@example.invalid'),
  ('d48c1c38-62ba-4e31-906a-7ac1c9e71002','transport-test-driver@example.invalid'),
