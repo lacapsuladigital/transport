@@ -6,7 +6,7 @@ create or replace function transport_private.read_state() returns jsonb
 language plpgsql security definer stable set search_path = '' as $$
 declare r text:=transport_private.require_role(); rowdata transport_private.state%rowtype;
 begin
- select * into rowdata from transport_private.state;
+ select * into rowdata from transport_private.state where singleton=true;
  return jsonb_build_object('role',r,'trip',rowdata.trip,
    'places',case when r in ('local','team') then rowdata.places else '[]'::jsonb end,
    'route',case when rowdata.attempted_at>transport_private.ms()-300000 then rowdata.route else null end,
@@ -30,7 +30,7 @@ declare
  reset_route boolean:=true; source text:=coalesce(v->>'device',auth.uid()::text);
 begin
  if a is null or (r not in ('local','team') and a not in ('start','arrive','done','gps','pause','finish')) then raise exception 'Sin permiso' using errcode='42501'; end if;
- select * into d from transport_private.state for update;
+ select * into d from transport_private.state where singleton=true for update;
  if a in ('place','removePlace') then
   select (ord-1)::int into i from jsonb_array_elements(d.places) with ordinality as x(item,ord) where item->>'id'=v->>'id';
   if a='removePlace' then
@@ -43,13 +43,13 @@ begin
    if jsonb_array_length(d.places)>=1000 then raise exception 'Límite de 1000 frecuentados'; end if;
    d.places:=d.places||jsonb_build_array(transport_private.record(v)||jsonb_build_object('id',gen_random_uuid()));
   end if;
-  update transport_private.state set places=d.places;
+  update transport_private.state set places=d.places where singleton=true;
   return '{}'::jsonb;
  end if;
  if v->>'trip' is distinct from d.trip->>'id' then raise exception 'La ruta ha cambiado. Actualiza la página.'; end if;
  if a='new' then
   if not(d.trip?'end') then raise exception 'Cierra la ruta actual'; end if;
-  update transport_private.state set trip=transport_private.new_trip(),route=null,claim=null,attempted_at=null,anchor=null,notice='';
+  update transport_private.state set trip=transport_private.new_trip(),route=null,claim=null,attempted_at=null,anchor=null,notice='' where singleton=true;
   return '{}'::jsonb;
  end if;
  if d.trip?'end' then raise exception 'Ruta cerrada'; end if;
@@ -113,7 +113,7 @@ begin
  else raise exception 'Acción desconocida';
  end case;
  if reset_route then d.route:=null;d.claim:=null;d.attempted_at:=null;d.notice:=''; end if;
- update transport_private.state set trip=d.trip,route=d.route,claim=d.claim,attempted_at=d.attempted_at,anchor=d.anchor,notice=d.notice;
+ update transport_private.state set trip=d.trip,route=d.route,claim=d.claim,attempted_at=d.attempted_at,anchor=d.anchor,notice=d.notice where singleton=true;
  return '{}'::jsonb;
 end $$;
 create or replace function transport_private.camera_allowed(topic text, writing boolean) returns boolean

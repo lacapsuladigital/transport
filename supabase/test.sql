@@ -8,7 +8,7 @@ insert into transport_private.members values
  ('d48c1c38-62ba-4e31-906a-7ac1c9e71001','local'),
  ('d48c1c38-62ba-4e31-906a-7ac1c9e71002','driver'),
  ('d48c1c38-62ba-4e31-906a-7ac1c9e71003','team');
-update transport_private.state set trip=transport_private.new_trip(),places='[]',route=null,claim=null,attempted_at=null,anchor=null;
+update transport_private.state set trip=transport_private.new_trip(),places='[]',route=null,claim=null,attempted_at=null,anchor=null where singleton=true;
 set local role authenticated;
 do $$
 declare t jsonb; tid text; sid text; claim jsonb; fields jsonb:='{"name":"Estudio","address":"Barcelona","contact":"Recepción","phone":"123","notes":"Dejar material"}';
