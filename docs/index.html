@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="ca">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#c4470d">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FF9200">
 <title>Transport · La Cápsula</title>
-<link rel="stylesheet" href="./style.css?v=retorn-4">
+<link rel="stylesheet" href="./style.css?v=gps-5">
 <body>
 <header><div class="brand"><svg width="37" height="32" viewBox="0 0 42 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><path d="M3 22V5h22v17H13m13-12h7l6 8v5h-3M22 23h6M3 14h12"/><circle cx="9" cy="24" r="4"/><circle cx="32" cy="24" r="4"/></svg>Transport</div>
 <nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Llocs habituals</button><button data-tab="history">Historial</button></nav>
@@ -25,8 +25,9 @@
   <div id="maneuver-icon" aria-hidden="true">↑</div><div><strong id="maneuver-distance">—</strong><p id="maneuver-instruction">Esperant el GPS</p></div>
 </div>
 <div class="map-frame" id="map-frame"><div id="map"><div class="empty">Google Maps · Pendent de configuració</div></div>
-<div id="map-controls" hidden><button data-act="follow" id="follow">Centra el GPS</button></div></div>
-<div id="voice-controls" hidden><button data-act="voice" id="voice" aria-pressed="false">Veu: desactivada</button><span>Indicacions de Google Maps</span></div><div id="nav-destination" hidden></div>
+<div id="nav-speed" hidden><strong id="speed-value">—</strong><span>km/h GPS</span></div>
+<div id="map-controls" hidden><button data-act="orientation" id="orientation" aria-label="Orientació del mapa" title="Orientació del mapa">↑ Rumb</button><button data-act="follow" id="follow">Centra el GPS</button></div></div>
+<div id="voice-controls" hidden><button data-act="voice" id="voice" aria-pressed="false">Veu: desactivada</button><span>Indicacions de Google Maps</span></div><div id="nav-live-summary" hidden><div><small>Temps restant</small><strong id="nav-time">—</strong></div><div><small>Distància</small><strong id="nav-distance">—</strong></div><div><small>Arribada</small><strong id="nav-eta">—</strong></div></div><div id="nav-destination" hidden></div>
 <div id="info"></div><footer class="map-terms">Google Maps · <a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noopener">Condicions</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Privadesa</a></footer></article>
 <article id="camera"><div class="bar"><h2>Càmera</h2><button id="toggle"></button></div>
 <video hidden muted playsinline autoplay></video><img hidden id="feed" alt="Càmera de la furgoneta">
@@ -74,5 +75,5 @@
 <button class="primary" id="submit">Desa</button>
 </form></dialog>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="./app.js?v=retorn-4"></script>
+<script type="module" src="./app.js?v=gps-5"></script>
 </body></html>

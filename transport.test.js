@@ -254,3 +254,54 @@ test('Tornada: els itineraris llargs mantenen el retorn i un pressupost de sis c
   assert.equal(result.conflicts,0)
   await assert.rejects(plan({address:'Base'},Array.from({length:26},(_,i)=>({id:String(i),address:String(i)})),'mock',mockRoutes(()=>60),at('09:00'),'Base'),/25/)
 })
+
+import {buildPath,matchPath,remainingPath,navigationEstimate,gpsSample,adaptiveZoom,blendHeading,pointAhead,pathPointAt} from './docs/navigation.js'
+test('GPS: encaixa una fixació precisa a la geometria del tram, retalla el recorregut i actualitza ETA',()=>{
+  const path=buildPath([{lat:41,lng:2},{lat:41.001,lng:2},{lat:41.001,lng:2.001}])
+  const p={lat:41.0005,lng:2.00005,accuracy:8,heading:0,speed:8,at:10000}
+  const match=matchPath(path,p)
+  assert.equal(match.confident,true)
+  assert.equal(match.offRoute,false)
+  assert.ok(Math.abs(match.point.lng-2)<1e-8)
+  assert.ok(match.remaining<145&&match.remaining>130)
+  assert.deepEqual(remainingPath(path,match)[0],match.point)
+  assert.deepEqual(pathPointAt(path,path.total),path.points.at(-1))
+  const estimate=navigationEstimate({meters:200,seconds:120},path,match,10000)
+  assert.ok(estimate.meters>130&&estimate.meters<150)
+  assert.ok(estimate.eta>90000&&estimate.eta<110000)
+})
+test('GPS: la continuïtat i el rumb eviten saltar a una calçada paral·lela amb final de ruta proper',()=>{
+  const path=buildPath([{lat:41,lng:2},{lat:41.005,lng:2},{lat:41.005,lng:2.0002},{lat:41,lng:2.0002}])
+  const p={lat:41.001,lng:2.00007,accuracy:12,heading:0,speed:10,at:10000}
+  const first=matchPath(path,p)
+  assert.ok(first.offset<130)
+  const next=matchPath(path,{...p,lat:41.0011,lng:2.00013,at:11000},first)
+  assert.equal(next.confident,true)
+  assert.ok(next.offset<150)
+  const bad=matchPath(path,{...p,lat:41.003,lng:2.002,at:12000},next)
+  assert.equal(bad.offRoute,true);assert.equal(bad.point,null)
+  const uncertain=matchPath(path,{...p,accuracy:55})
+  assert.equal(uncertain.confident,false)
+})
+test('GPS: descarta mostres antigues, salts impossibles i sentits contraris; no fixa una posició falsa',()=>{
+  const now=100000
+  const p=gpsSample({latitude:41,longitude:2,accuracy:5,heading:359,speed:10},now,null,now)
+  assert.equal(p.heading,359)
+  assert.equal(gpsSample({latitude:41.1,longitude:2,accuracy:5,heading:0,speed:10},now+1000,p,now+1000),null)
+  assert.equal(gpsSample({latitude:41,longitude:2,accuracy:5},now-16000,null,now),null)
+  const path=buildPath([{lat:41,lng:2},{lat:41.002,lng:2}])
+  assert.equal(matchPath(path,{lat:41.0005,lng:2,accuracy:5,heading:180,speed:10}).wrongWay,true)
+  assert.equal(blendHeading(359,1,.5),0)
+  assert.ok(adaptiveZoom(4)>adaptiveZoom(25))
+  assert.ok(pointAhead(p,0,50).lat>p.lat)
+})
+test('Routes API: la geometria completa de cada tram es retorna separada dels passos',async()=>{
+  const r=await plan({address:'Base'},[{id:'a',address:'A'}],'mock',async(url,params)=>{
+    assert.match(params.headers['X-Goog-FieldMask'],/routes\.legs\.polyline\.encodedPolyline/)
+    return Response.json({routes:[{duration:'60s',distanceMeters:1000,polyline:{encodedPolyline:'overview'},legs:[{
+      duration:'60s',distanceMeters:1000,endLocation:{latLng:{latitude:41,longitude:2}},polyline:{encodedPolyline:'leg-polyline'},steps:[]
+    }]}]})
+  })
+  assert.equal(r.legs[0].line,'leg-polyline')
+  assert.equal(r.line,'overview')
+})

@@ -6,7 +6,7 @@ async function route(origin,order,key,request,optimize=false,departure=Date.now(
   const res=await request(endpoint,{
     method:'POST',signal:AbortSignal.timeout(12000),
     headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,
-      'X-Goog-FieldMask':'routes.duration,routes.distanceMeters,routes.legs.duration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation,routes.legs.steps.distanceMeters,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.startLocation,routes.legs.steps.endLocation,routes.polyline.encodedPolyline,routes.optimizedIntermediateWaypointIndex'},
+      'X-Goog-FieldMask':'routes.duration,routes.distanceMeters,routes.legs.duration,routes.legs.distanceMeters,routes.legs.startLocation,routes.legs.endLocation,routes.legs.polyline.encodedPolyline,routes.legs.steps.distanceMeters,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.startLocation,routes.legs.steps.endLocation,routes.polyline.encodedPolyline,routes.optimizedIntermediateWaypointIndex'},
     body:JSON.stringify({origin,destination:point(end),intermediates:middle.map(point),travelMode:'DRIVE',
       routingPreference:'TRAFFIC_AWARE',...(departure>Date.now()+60000?{departureTime:new Date(departure).toISOString()}:{}),optimizeWaypointOrder:optimize&&middle.length>1,regionCode:'ES',languageCode:'ca',polylineQuality:'HIGH_QUALITY'})
   })
@@ -17,7 +17,7 @@ async function route(origin,order,key,request,optimize=false,departure=Date.now(
   if(ordered.length!==r.legs.length||new Set(ordered.map(s=>s.id)).size!==order.length)throw Error('Ordre no vàlid')
   const legs=r.legs.map((leg,i)=>{
     const {latitude:lat,longitude:lng}=leg.endLocation.latLng
-    return {id:ordered[i].id,lat,lng,meters:leg.distanceMeters||0,seconds:parseFloat(leg.duration||0),
+    return {id:ordered[i].id,lat,lng,meters:leg.distanceMeters||0,seconds:parseFloat(leg.duration||0),line:leg.polyline?.encodedPolyline||'',
       steps:(leg.steps||[]).map(step=>({
         meters:step.distanceMeters||0,line:step.polyline?.encodedPolyline||'',
         start:coordinate(step.startLocation),end:coordinate(step.endLocation),
