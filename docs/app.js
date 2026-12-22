@@ -2,7 +2,9 @@ import {addressFields,addressKeys,formatAddress} from './address.js'
 import {orderedStops,navigationStops,RETURN_ID,routeMatches,buildLeg,locate,formatDistance,maneuverIcon,buildPath,decodePolyline,matchPath,remainingPath,navigationEstimate,gpsSample,bearing,blendHeading,pointAhead,adaptiveZoom,pathPointAt} from './navigation.js?v=gps-5'
 import {scheduleFields,validateSchedule,scheduleLabel,appointmentEnd,todayMadrid} from './schedule.js?v=horaris-3'
 import {effectiveMode} from './mode.js'
-import {api,signedIn,clearSession,CameraChannel} from './backend.js'
+import {api,signedIn,clearSession,CameraChannel} from './backend.js?v=driver-6'
+import {fetchStatistics,summarizeStatistics,statisticsSheets,localDay,taskName} from './statistics.js?v=driver-6'
+import {makeXlsx} from './xlsx.js?v=driver-6'
 const $=s=>document.querySelector(s)
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const clock=t=>new Date(t).toLocaleTimeString('ca-ES',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit'})
@@ -65,7 +67,7 @@ async function sync(){
     }
   }catch(e){
     if(!signedIn()||[401,403].includes(e.status)){
-      stopMedia();clearSession();state=null;$('main').hidden=$('#session').hidden=$('#tabs').hidden=true
+      stopMedia();clearSession();statsData=null;statsFetchedAt=0;state=null;$('main').hidden=$('#session').hidden=$('#tabs').hidden=true
       $('#login').hidden=false
     }else if(!state)$('#login').hidden=false
     else {$('#role').hidden=false;$('#role').textContent='Sense connexió'}
@@ -140,11 +142,12 @@ function render(){
   if(t.end)stopMedia()
   if(tab!=='route'||t.end)exitExpanded()
   if(tab!=='places'&&pinTarget)cancelPin()
-  for(const name of ['route','history','places'])$('#'+name).hidden=name!==tab
+  for(const name of ['route','history','places','statistics'])$('#'+name).hidden=name!==tab
   document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab))
   $('#date').textContent=day(t.created)
-  $('#title').textContent=tab==='places'?'Llocs habituals':tab==='history'?'Historial':t.end?'Ruta tancada':t.start?'Ruta en curs':'Prepara la ruta'
+  $('#title').textContent=tab==='places'?'Llocs habituals':tab==='history'?'Historial':tab==='statistics'?'Estadístiques':t.end?'Ruta tancada':t.start?'Ruta en curs':'Prepara la ruta'
   if(tab==='history'){html('#actions','');return}
+  if(tab==='statistics'){html('#actions','');if(!statsBusy&&Date.now()-statsFetchedAt>30000)loadStats();return}
   if(tab==='places'){
     html('#actions',btn('place','＋ Nou lloc','','primary'))
     const q=$('#search').value.toLowerCase()
@@ -164,7 +167,7 @@ function render(){
     if(local)controls+=btn('add','＋ Afegeix una parada','','primary')
     if(!t.start)controls+=btn('start',local?'Inicia la ruta':'Inicia la navegació','','primary')
     else{
-      if(!local)controls+=btn('gps',watch===null?'Navega amb GPS':'Atura el GPS','',watch===null?'primary':'danger')
+      if(!local){controls+=btn('gps',watch===null?'Navega amb GPS':'Obre la navegació','','primary');if(watch!==null)controls+=btn('gps-stop','Atura el GPS','','danger')}
       if(!todo.length)controls+=btn('finish','He tornat al local · tanca la ruta')
     }
   }else if(local)controls=btn('new','＋ Nova ruta','','primary')
@@ -269,7 +272,11 @@ document.onclick=async e=>{
       }
     }
     if(!a)return
-    if(!local&&document.body.classList.contains('driving')&&!['nav-map','nav-steps','voice','follow','fullscreen','orientation'].includes(a))return
+    if(!local&&document.body.classList.contains('driving')&&!['nav-map','nav-drive','nav-steps','nav-back','voice','follow','overview','fullscreen','orientation','gps','gps-retry','gps-stop'].includes(a))return
+    if(a==='nav-back'){backToRoute();return}
+    if(a==='stats-refresh'){await loadStats(true);return}
+    if(a==='stats-all'){$('#stats-from').value=$('#stats-to').value='';renderStats();return}
+    if(a==='stats-export'){await exportStatistics();return}
     if(a==='fullscreen'){await toggleExpanded();return}
     if(a==='cancelPin'){cancelPin();return}
     if(a==='locatePlace'){locatePlace(id);return}
@@ -277,26 +284,36 @@ document.onclick=async e=>{
     if(['add','use','place','edit'].includes(a))return editor(a,id)
     if(['remove','removePlace','finish'].includes(a)&&!confirm(b.textContent+' · Ho confirmes?'))return
     b.disabled=true
-    if(a==='nav-map'||a==='nav-steps'){
-      navView=a==='nav-map'?'map':'steps'
-      if(navView==='steps')stopMapAnimation()
-      if(navView==='map'){voice=false;window.speechSynthesis?.cancel()}
-      render();if(navView==='map'&&map){google.maps.event.trigger(map,'resize');signature=null;draw()}
+    if(['nav-map','nav-drive','nav-steps'].includes(a)){
+      selectNavigationView(a==='nav-map'?'map':a==='nav-drive'?'drive':'steps')
+      if(a==='nav-drive'&&state.trip.start&&!state.trip.end&&watch===null)startGPS()
       return
     }
-    if(a==='orientation'){headingUp=!headingUp;followGPS=true;manualMapView=false;cameraReset=true;draw();renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,state.route,baseAddress));return}
-    if(a==='follow'){followGPS=!followGPS;manualMapView=false;cameraReset=true;draw();renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress));return}
+    if(a==='orientation'){headingUp=!headingUp;followGPS=true;manualMapView=false;cameraReset=true;signature=null;render();return}
+    if(a==='follow'){
+      if(!state.trip.start||state.trip.end){manualMapView=false;followGPS=false;signature=null;draw();notify('Vista general de la ruta');return}
+      followGPS=true;manualMapView=false;cameraReset=true;signature=null
+      if(!local&&state.trip.start&&!state.trip.end&&watch===null)startGPS()
+      const p=livePosition()
+      if(!p){if(!gpsDenied&&!gpsMessage)gpsMessage='Esperant el senyal del GPS…';notify(gpsMessage||'Esperant el senyal del GPS');render()}
+      else{render();if(map&&navView==='map'){map.setCenter({lat:p.lat,lng:p.lng});map.setZoom(17);map.setHeading?.(0);map.setTilt?.(0)}}
+      return
+    }
+    if(a==='overview'){followGPS=false;manualMapView=false;cameraReset=true;signature=null;render();return}
     if(a==='voice'){toggleVoice();return}
     if(a==='plan_start'){await action(a,{plannedStart:$('#planned-start').value});await sync();return}
-    if(a==='gps'){
+    if(a==='gps'||a==='gps-retry'){
+      selectNavigationView('drive')
       if(watch===null)startGPS()
-      else{stopGPS();await action('pause',{device})}
-    }else {await action(a,{id});if(a==='start'&&!local&&watch===null)startGPS()}
+      if(a==='gps'&&!isExpanded())await openExpanded()
+    }else if(a==='gps-stop'){
+      stopGPS();gpsMessage='GPS aturat · pots reprendre’l';backToRoute();await action('pause',{device}).catch(e=>notify(e.message))
+    }else {await action(a,{id});if(a==='start'&&!local&&watch===null){await sync();selectNavigationView('drive');startGPS();await openExpanded()}}
     await sync()
   }catch(error){notify(error.message)}
   finally{b.disabled=false}
 }
-let navView='map',moving=false
+let navView='map',moving=false,gpsMessage='',gpsDenied=false
 let last=0,gpsFix=null,followGPS=true,wakeLock=null,voice=false,spoken='',voiceDistance=Infinity
 let navLeg=null,navSignature='',navOffset=null,offSince=0,lastReroute=0,navResult=null
 let mapPath=null,mapPathKey='',mapMatch=null,mapPrior=null,mapFixTime=null,navEstimate=null,offFixTime=null,offCount=0,headingUp=true,cameraReset=true,manualMapView=false
@@ -361,8 +378,17 @@ async function keepAwake(){
   try{const lock=await navigator.wakeLock.request('screen');if(watch===null){await lock.release();return}wakeLock=lock;lock.addEventListener('release',()=>{if(wakeLock===lock)wakeLock=null})}catch{}
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){keepAwake();if(signedIn())sync()}})
+function livePosition(){
+  if(!local){if(gpsFix&&Date.now()-gpsFix.at<=15000)return gpsFix
+    if(watch!==null)return null
+  }
+  const p=state?.trip?.position
+  return p&&Date.now()-p.at<=30000?p:null
+}
 function startGPS(){
-  if(!navigator.geolocation)throw Error('GPS no disponible. Fes servir HTTPS.')
+  if(watch!==null)return
+  gpsDenied=false;gpsMessage='Sol·licitant la ubicació del dispositiu…'
+  if(!navigator.geolocation){gpsMessage='GPS no disponible. Fes servir HTTPS.';render();return}
   followGPS=true;manualMapView=false;gpsFix=null;resetNavigationProgress()
   watch=navigator.geolocation.watchPosition(({coords,timestamp})=>{
     if(local||watch===null||!state||state.trip.end)return
@@ -371,7 +397,7 @@ function startGPS(){
       if(!gpsFix||Date.now()-gpsFix.at>15000)renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress))
       return
     }
-    gpsFix=next
+    gpsFix=next;gpsMessage='';gpsDenied=false
     const {lat,lng,accuracy}=next
     moving=next.speed===null||next.speed>1.5
     renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,routeMatches(state.trip,state.route)?state.route:null,baseAddress))
@@ -379,15 +405,19 @@ function startGPS(){
     if(Date.now()-last<5000)return
     last=Date.now()
     action('gps',{lat,lng,accuracy,device}).then(()=>{if(!state.route)sync()}).catch(e=>{
-      if(e.message.includes('Otro dispositivo')||e.message.includes('Un altre dispositiu')){stopGPS();render()}
+      if(e.message.includes('Otro dispositivo')||e.message.includes('Un altre dispositiu')){stopGPS(false);gpsMessage='Un altre dispositiu comparteix el GPS. Atura’l abans de continuar.';render()}
       notify(e.message)
     })
-  },e=>{notify(e.code===1?'Permís del GPS denegat':e.code===2?'Ubicació no disponible':'Esperant un senyal GPS precís');if(e.code===1){stopGPS();render()}},{enableHighAccuracy:true,maximumAge:2000,timeout:20000})
+  },e=>{
+    gpsMessage=e.code===1?'Permís del GPS denegat. Activa la ubicació als ajustos del navegador.':e.code===2?'Ubicació no disponible · comprova la ubicació del telèfon.':'Esperant un senyal GPS precís…'
+    if(e.code===1){stopGPS(false);gpsDenied=true}
+    render()
+  },{enableHighAccuracy:true,maximumAge:1000,timeout:20000})
   keepAwake();render()
 }
-function stopGPS(){
+function stopGPS(resetView=true){
   if(watch!==null)navigator.geolocation.clearWatch(watch)
-  watch=null;last=0;gpsFix=null;moving=false;navView='map';voice=false;resetNavigationProgress();lastReroute=0;stopMapAnimation()
+  watch=null;last=0;gpsFix=null;moving=false;if(resetView)navView='map';voice=false;resetNavigationProgress();lastReroute=0;stopMapAnimation()
   wakeLock?.release().catch(()=>{});wakeLock=null
   window.speechSynthesis?.cancel();spoken='';voiceDistance=Infinity
 }
@@ -410,7 +440,8 @@ function speakInstruction(result,legId){
 function renderNavigation(r,todo){
   const t=state.trip,driver=!local,active=driver&&!!t.start&&!t.end
   const fix=gpsFix&&Date.now()-gpsFix.at<=15000?gpsFix:null
-  const stepsView=driver&&navView==='steps'&&!t.end
+  const stepsView=driver&&navView==='steps'&&!t.end,driveView=driver&&navView==='drive'&&!t.end
+  document.body.classList.toggle('drive-view',driveView)
   const restricted=active&&watch!==null&&(!fix||moving)
   document.body.classList.toggle('driving',restricted)
   $('#mode').disabled=modeChanging||restricted
@@ -427,22 +458,30 @@ function renderNavigation(r,todo){
   $('#nav-time').textContent=next?.arrived?'0 min':Number.isFinite(estimate?.seconds??fallbackLeg?.seconds)?mins(estimate?.seconds??fallbackLeg.seconds):'—'
   $('#nav-distance').textContent=next?.arrived?'0 m':formatDistance(estimate?.meters??fallbackLeg?.meters)
   $('#nav-eta').textContent=estimatedAt?etaClock(estimatedAt):'—'
-  $('#nav-speed').hidden=!active||stepsView||!fix
+  $('#nav-speed').hidden=!active||!driveView||!fix
   $('#speed-value').textContent=Number.isFinite(fix?.speed)?String(Math.round(fix.speed*3.6)):'—'
   $('#orientation').textContent=headingUp?'↑ Rumb':'N Nord'
   $('#orientation').setAttribute('aria-pressed',String(headingUp))
-  $('#orientation').hidden=!map||map.getRenderingType?.()!=='VECTOR'
-  $('#map-title').textContent=driver?'Navegació GPS':'Furgoneta'
+  $('#orientation').hidden=!driveView||!map||map.getRenderingType?.()!=='VECTOR'
+  $('#map-title').textContent=driver?(driveView?'Navegació en ruta':stepsView?'Girs i veu':'Mapa de ruta'):'Furgoneta'
+  $('#nav-back').hidden=!driver||(!isExpanded()&&navView==='map')
   $('#nav-views').hidden=!driver||!!t.end
-  $('#nav-map').setAttribute('aria-pressed',String(!stepsView))
+  $('#nav-map').setAttribute('aria-pressed',String(!stepsView&&!driveView))
+  $('#nav-drive').setAttribute('aria-pressed',String(driveView))
   $('#nav-steps').setAttribute('aria-pressed',String(stepsView))
   $('#nav-guidance').hidden=!stepsView||!!t.end
   $('#nav-status').hidden=!driver||stepsView||!!t.end
+  $('#gps-help').hidden=!active||(!gpsMessage&&!!fix&&watch!==null)
+  $('#gps-message').textContent=gpsMessage||(!fix?'Esperant el senyal del dispositiu…':'GPS actiu')
+  $('#gps-retry').hidden=watch!==null
+  $('#gps-retry').textContent=gpsDenied?'Torna-ho a provar':'Activa GPS'
+  $('#nav-gps-stop').hidden=watch===null
   $('#map-frame').hidden=stepsView
   $('#voice-controls').hidden=!stepsView||!active
-  $('#map-controls').hidden=!driver||!active||!map||stepsView
+  $('#map-controls').hidden=!driver||!!t.end||!map||stepsView
   $('#nav-destination').hidden=!next||(!driver&&!isExpanded())
-  $('#follow').textContent=followGPS?'Vista general':'Centra el GPS'
+  $('#follow').textContent='◎ Centra GPS'
+  $('#map-overview').hidden=!driver||stepsView
   $('#follow').setAttribute('aria-pressed',String(followGPS))
   $('#voice').textContent=voice?'Veu: activada':'Veu: desactivada'
   $('#voice').setAttribute('aria-pressed',String(voice))
@@ -476,7 +515,7 @@ function renderNavigation(r,todo){
       }
     }else{instruction='Segueix la ruta marcada al mapa';warning=true}
   }
-  $('#nav-status').textContent=!next?'No hi ha parades pendents':next.arrived?(waitingHere?'Espera fins a les '+etaClock(targetLeg.eta):'A la parada'):!t.start?'Ruta preparada':watch===null?'Activa el GPS per navegar':!fix?'Senyal GPS imprecís o absent':!r?'Calculant la ruta amb trànsit…':(mapMatch?.offRoute||navResult?.offRoute)?'Desviació detectada · recalculant…':next.return?'Tornada al local · ruta actualitzada':'GPS ± '+Math.round(fix.accuracy)+' m · '+todo.filter(s=>!s.return).length+' parades pendents'
+  $('#nav-status').textContent=!next?'No hi ha parades pendents':next.arrived?(waitingHere?'Espera fins a les '+etaClock(targetLeg.eta):'A la parada'):!t.start?'Previsualització de ruta · inicia el trajecte':watch===null?'Previsualització · activa el GPS':!fix?'Previsualització · esperant GPS':!r?'Calculant la ruta amb trànsit…':(mapMatch?.offRoute||navResult?.offRoute)?'Desviació detectada · recalculant…':next.return?'Tornada al local · ruta actualitzada':'GPS ± '+Math.round(fix.accuracy)+' m · '+todo.filter(s=>!s.return).length+' parades pendents'
   $('#maneuver-icon').textContent=icon
   $('#maneuver-distance').textContent=meters
   $('#maneuver-instruction').textContent=instruction
@@ -496,28 +535,55 @@ function refreshExpanded(){
   const expanded=isExpanded()
   document.body.classList.toggle('nav-expanded',expanded)
   $('#nav-fullscreen').setAttribute('aria-pressed',String(expanded))
-  $('#nav-fullscreen').innerHTML=expanded?'× <span>Surt de la pantalla completa</span>':'⛶ <span>Pantalla completa</span>'
+  $('#nav-fullscreen').innerHTML=expanded?'× <span>Surt</span>':'⛶ <span>Pantalla completa</span>'
   $('#nav-fullscreen').setAttribute('aria-label',expanded?'Surt de la pantalla completa':'Pantalla completa')
   if(state&&tab==='route')renderNavigation(routeMatches(state.trip,state.route)?state.route:null,navigationStops(state.trip,state.route,baseAddress))
-  setTimeout(()=>{if(map&&tab==='route'&&navView==='map'){google.maps.event.trigger(map,'resize');signature=null;draw()}},100)
+  setTimeout(()=>{if(map&&tab==='route'&&navView!=='steps'){google.maps.event.trigger(map,'resize');cameraReset=true;signature=null;draw()}},100)
 }
-function exitExpanded(){
+let fullscreenHistory=false,nativeWasExpanded=false
+function exitExpanded(fromHistory=false){
   if(!isExpanded())return
   navCard.classList.remove('nav-expanded')
   if(document.fullscreenElement===navCard)document.exitFullscreen?.().catch(()=>{})
+  if(fullscreenHistory){fullscreenHistory=false;if(!fromHistory&&history.state?.transportNavigation)history.back()}
   refreshExpanded()
 }
-async function toggleExpanded(){
-  if(isExpanded()){exitExpanded();return}
-  if(!local&&watch!==null){followGPS=true;manualMapView=false;cameraReset=true}
+function selectNavigationView(view){
+  navView=view;voice=false;window.speechSynthesis?.cancel()
+  manualMapView=false;followGPS=view==='drive';if(view==='drive')headingUp=true
+  cameraReset=true;signature=null;stopMapAnimation()
+  render()
+  if(view!=='steps'&&map){google.maps.event.trigger(map,'resize');draw()}
+}
+function backToRoute(fromHistory=false){
+  selectNavigationView('map')
+  exitExpanded(fromHistory)
+  // GPS continues to be shared even when the driver goes back to the route list.
+  setTimeout(()=>{if(!isExpanded()&&map){google.maps.event.trigger(map,'resize');signature=null;draw()}},140)
+}
+async function openExpanded(){
+  if(isExpanded())return
+  if(!local&&navView!=='steps'){selectNavigationView('drive')}
   try{
     if(!navCard.requestFullscreen)throw Error('Pantalla completa no disponible')
     await navCard.requestFullscreen()
-  }catch{navCard.classList.add('nav-expanded')}
+  }catch{
+    navCard.classList.add('nav-expanded')
+    if(!history.state?.transportNavigation){history.pushState({...history.state,transportNavigation:true},'');fullscreenHistory=true}
+  }
   refreshExpanded()
 }
-document.addEventListener('fullscreenchange',refreshExpanded)
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&isExpanded())exitExpanded()})
+async function toggleExpanded(){if(isExpanded()){backToRoute();return}await openExpanded()}
+document.addEventListener('fullscreenchange',()=>{
+  const native=document.fullscreenElement===navCard
+  if(nativeWasExpanded&&!native&&!navCard.classList.contains('nav-expanded')&&state&&!local){
+    nativeWasExpanded=false
+    if(navView!=='map')selectNavigationView('map')
+  }
+  nativeWasExpanded=native;refreshExpanded()
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&isExpanded())backToRoute()})
+window.addEventListener('popstate',()=>{if(fullscreenHistory&&!history.state?.transportNavigation){fullscreenHistory=false;backToRoute(true)}})
 
 // Both maps share the same Maps JavaScript API script and existing restricted browser key.
 function ensureMaps(){
@@ -662,11 +728,12 @@ function draw(){
     map.addListener('renderingtype_changed',()=>{cameraReset=true;if(state)draw()})
   }
   const r=routeMatches(state.trip,state.route)?state.route:null
-  const p=!local&&watch!==null?(gpsFix&&Date.now()-gpsFix.at<=15000?gpsFix:null):state.trip.position
-  const follow=!local&&watch!==null&&followGPS&&!!p
+  const p=livePosition()||(!local?null:state.trip.position)
+  const drive=!local&&navView==='drive'
+  const follow=!local&&followGPS&&!!p
   const vector=map.getRenderingType?.()==='VECTOR'
-  $('#orientation').hidden=!vector
-  $('#map-controls').hidden=local||!state.trip.start||!!state.trip.end
+  $('#orientation').hidden=!drive||!vector
+  $('#map-controls').hidden=local||!!state.trip.end
   van.setVisible(!!p);accuracyCircle.setVisible(!!p&&(!follow||!mapMatch?.confident))
   if(p){
     accuracyCircle.setCenter({lat:p.lat,lng:p.lng})
@@ -674,7 +741,7 @@ function draw(){
     van.setOpacity(Date.now()-p.at>30000?.45:1)
   }else stopMapAnimation()
   const newMode=follow!==followed;followed=follow
-  const key=JSON.stringify([r?.generatedAt,r?.line,r?.legs.map(l=>l.id),!!p,local,follow])
+  const key=JSON.stringify([r?.generatedAt,r?.line,r?.legs.map(l=>l.id),!!p,local,follow,navView])
   if(key!==signature){
     signature=key
     pins.forEach(m=>m.setMap(null));pins=[];line?.setMap(null);line=null
@@ -689,7 +756,8 @@ function draw(){
       }
       pins=r.legs.map((l,i)=>new google.maps.Marker({map,position:{lat:l.lat,lng:l.lng},label:{text:l.id===RETURN_ID?'L':String(i+1),color:l.id===RETURN_ID?'#fff':'#302008',fontWeight:'800',fontSize:i===0?'15px':'12px'},title:l.id===RETURN_ID?'Tornada al local':state.trip.stops.find(s=>s.id===l.id)?.name,icon:{path:google.maps.SymbolPath.CIRCLE,scale:i===0?17:12,fillColor:l.id===RETURN_ID?'#59372a':orange,fillOpacity:1,strokeColor:i===0?'#693b00':'#fff',strokeWeight:i===0?3:2},zIndex:100-i}))
     }
-    fitOverview(p,r,follow)
+    if(drive&&!p&&!manualMapView&&followGPS)previewCamera(r,vector)
+    else fitOverview(p,r,follow)
   }else if(newMode&&!follow)fitOverview(p,r,false)
   if(activeLine&&mapPath){
     // Position comes from leg geometry, not directions. Avoid cutting the route when uncertain.
@@ -700,17 +768,25 @@ function draw(){
       activeLine.setPath(path);activeCasing.setPath(path)
     }
   }
-  if(p)animateVehicle(p,follow,vector,newMode)
+  if(p)animateVehicle(p,follow,vector,newMode,drive)
 }
-function animateVehicle(p,follow,vector,newMode){
+function previewCamera(r,vector){
+  const first=mapPath?.segments[0]||buildPath(decodePolyline(r?.line||'')).segments[0]
+  if(!first){fitOverview(null,r,false);return}
+  const camera=vector?first.heading:0
+  const center=pointAhead(first.a,first.heading,40)
+  if(map.moveCamera)map.moveCamera({center,zoom:18.5,heading:camera,tilt:vector?58:0})
+  else{map.setCenter(center);map.setZoom(18)}
+}
+function animateVehicle(p,follow,vector,newMode,drive){
   const matched=follow&&mapMatch?.confident&&mapMatch.point
   const target=matched?mapMatch.point:{lat:p.lat,lng:p.lng}
   const targetOffset=matched?mapMatch.offset:null
-  const heading=Number.isFinite(p.heading)?p.heading:matched&&p.speed>2?mapMatch.heading:displayCourse??0
+  const heading=Number.isFinite(p.heading)?p.heading:matched?mapMatch.heading:displayCourse??mapPath?.segments[0]?.heading??0
   const course=Number.isFinite(heading)?heading:displayCourse??0
-  const zoom=adaptiveZoom(p.speed||0)
-  const cameraHeading=follow&&vector&&headingUp?course:0
-  const key=[p.at,mapPathKey,target.lat,target.lng,follow,vector,headingUp,isExpanded()].join(':')
+  const zoom=drive?Math.max(16.4,adaptiveZoom(p.speed||0)+.2):17
+  const cameraHeading=follow&&drive&&vector&&headingUp?course:0
+  const key=[p.at,mapPathKey,target.lat,target.lng,follow,vector,headingUp,isExpanded(),drive].join(':')
   if(key===cameraKey&&!cameraReset&&!newMode)return
   cameraKey=key
   if(mapFrame)cancelAnimationFrame(mapFrame)
@@ -729,10 +805,10 @@ function animateVehicle(p,follow,vector,newMode){
     displayPathKey=matched?mapPathKey:''
     if(follow){
       // Center the camera slightly ahead of the vehicle. No dead reckoning: only animate confirmed fixes.
-      const camera=vector&&headingUp?blendHeading(fromCamera,cameraHeading,q):0
-      const meters=headingUp&&vector?Math.min(100,30+(p.speed||0)*2):0
+      const camera=drive&&vector&&headingUp?blendHeading(fromCamera,cameraHeading,q):0
+      const meters=drive&&headingUp&&vector?Math.min(130,42+(p.speed||0)*2.5):0
       const center=pointAhead(displayPoint,camera,meters)
-      const options={center,zoom:immediate?zoom:fromZoom+(zoom-fromZoom)*q,heading:camera,tilt:vector&&headingUp?42:0}
+      const options={center,zoom:immediate?zoom:fromZoom+(zoom-fromZoom)*q,heading:camera,tilt:drive&&vector&&headingUp?55:0}
       if(map.moveCamera)map.moveCamera(options);else {map.setCenter(center);map.setZoom(zoom)}
     }
     van.setPosition(displayPoint)
@@ -751,6 +827,54 @@ function fitOverview(p,r,follow){
     if(!bounds.isEmpty())map.fitBounds(bounds,46)
   }else if(p){map.setCenter({lat:p.lat,lng:p.lng});map.setZoom(15)}
 }
+
+// Statistics: always fetch all authorized history pages, independent of the 50-row history view.
+let statsBusy=null,statsData=null,statsFetchedAt=0,statsError=''
+const statsNum=(n,d=0)=>Number(n||0).toLocaleString('ca-ES',{maximumFractionDigits:d})
+const statsKm=m=>statsNum(m/1000,1)+' km'
+const statsTime=ms=>duration(ms)
+function selectedStats(){
+  const from=$('#stats-from').value,to=$('#stats-to').value
+  if(from&&to&&from>to)throw Error('La data inicial ha de ser anterior a la final')
+  return summarizeStatistics(statsData||[],from,to)
+}
+function renderStats(){
+  const status=$('#stats-status')
+  if(!statsData){$('#stats-content').hidden=true;$('#stats-export').disabled=!!statsBusy;status.textContent=statsError||'Carregant l’historial complet…';return}
+  let s
+  try{s=selectedStats()}catch(e){status.textContent=e.message;$('#stats-content').hidden=true;$('#stats-export').disabled=true;return}
+  $('#stats-content').hidden=false
+  $('#stats-export').disabled=!!statsBusy
+  status.textContent=statsError?'No s’ha pogut actualitzar · es mostra la darrera consulta.':statsBusy?'Actualitzant…':s.trips.length+' trajectes tancats · '+(s.from||'Tot l’historial')+(s.to?' fins a '+s.to:'')+' · Actualitzat '+clock(statsFetchedAt)
+  const metrics=[['Trajectes',statsNum(s.trips.length)],['Quilòmetres recorreguts',statsKm(s.meters)],['Temps total',statsTime(s.elapsed)],['Mitjana km / trajecte',s.trips.length?statsKm(s.meanMeters):'—'],['Mitjana temps / trajecte',s.durationCount?statsTime(s.meanElapsed):'—'],['Parades completades',statsNum(s.visits)],['Clients / adreces',statsNum(s.customers.length)],['Tornades confirmades',statsNum(s.returns)]]
+  html('#stats-metrics',metrics.map(([label,value])=>'<article><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></article>').join(''))
+  const max=Math.max(1,...s.monthly.map(m=>m.meters))
+  html('#stats-months',s.monthly.length?'<table class="stats-table"><thead><tr><th>Mes</th><th>Rutes</th><th>Km</th><th>Temps</th></tr></thead><tbody>'+s.monthly.map(m=>'<tr><td>'+esc(m.month)+'</td><td>'+m.trips+'</td><td><div class="stat-bar"><span style="width:'+Math.max(0,Math.min(100,m.meters/max*100))+'%"></span><b>'+esc(statsKm(m.meters))+'</b></div></td><td>'+esc(statsTime(m.elapsed))+'</td></tr>').join('')+'</tbody></table>':'<p class="empty">Sense trajectes en aquest període.</p>')
+  html('#stats-services',Object.entries(s.tasks).map(([k,v])=>'<div class="stat-service"><span>'+esc(taskName(k))+'</span><strong>'+v+'</strong><div><i style="width:'+(s.visits?v/s.visits*100:0)+'%"></i></div></div>').join(''))
+  $('#stats-client-count').textContent=s.customers.length+' clients / adreces'
+  html('#stats-customers',s.customers.length?'<table class="stats-table"><thead><tr><th>Client / lloc</th><th>Visites</th><th>Lliuraments</th><th>Recollides</th><th>Altres</th><th>Última visita</th></tr></thead><tbody>'+s.customers.map(c=>'<tr><td><strong>'+esc(c.name)+'</strong><span class="stats-address">'+esc(c.address)+'</span></td><td><strong class="visit-count">'+c.visits+'</strong></td><td>'+c.delivery+'</td><td>'+c.pickup+'</td><td>'+(c.other+c.unknown)+'</td><td>'+esc(localDay(c.lastVisit)||'—')+'</td></tr>').join('')+'</tbody></table>':'<p class="empty">Encara no hi ha clients en aquest període.</p>')
+}
+async function loadStats(force=false){
+  if(statsBusy)return statsBusy
+  if(!force&&statsData&&Date.now()-statsFetchedAt<30000)return statsData
+  statsError=''
+  statsBusy=fetchStatistics(cursor=>api('statistics',cursor))
+  renderStats()
+  try{statsData=await statsBusy;statsFetchedAt=Date.now();return statsData}
+  catch(e){statsError=translate(e.message);statsFetchedAt=Date.now();if(force)throw e;return null}
+  finally{statsBusy=null;renderStats()}
+}
+async function exportStatistics(){
+  try{
+    await loadStats(true)
+    if(!statsData)throw Error('No s’ha pogut carregar l’historial')
+    const s=selectedStats(),file=makeXlsx(statisticsSheets(s))
+    const url=URL.createObjectURL(new Blob([file],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}))
+    const a=document.createElement('a');a.href=url;a.download='Transport_estadistiques_'+(s.from||'inici')+'_'+(s.to||localDay(Date.now()))+'.xlsx'
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)
+  }catch(e){notify(e.message)}
+}
+$('#stats-from').onchange=$('#stats-to').onchange=renderStats
 
 const video=$('video'),canvas=document.createElement('canvas'),feed=$('#feed')
 let channel,requestedAt=0,frameAt=0,startedView=0,lastRequest=0,cameraGeneration=0

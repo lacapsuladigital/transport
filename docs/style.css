@@ -236,3 +236,89 @@ body.nav-expanded{overflow:hidden}
  .driver.nav-expanded #voice-controls{grid-column:1;grid-row:5}
  .driver.nav-expanded .map-terms{grid-column:1/-1}
 }
+
+/* Explicit driving mode, always-visible exit and recenter controls. */
+#nav-back{flex:0 0 auto;background:#2c1b00;color:white;min-height:44px;font-size:15px;white-space:nowrap;padding:9px 13px}
+#navigation-card>.bar{gap:7px;flex-wrap:nowrap}
+#map-title{flex:1;min-width:0}
+#gps-help{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 13px;background:#fff2df;border-bottom:1px solid #e8c99c;font-size:12px;line-height:1.35;color:#684300}
+#gps-help button{flex:0 0 auto;min-height:40px;padding:8px 11px;background:#fff;border:1px solid #e7c999}
+#nav-views button{min-width:0;padding:10px 6px}
+#map-controls button{white-space:nowrap}
+#follow{font-weight:750!important}
+#map-overview{background:white!important}
+.driver.drive-view #map{height:clamp(380px,65dvh,750px)}
+.driver.drive-view #nav-status{font-size:13px;font-weight:700}
+.driver.drive-view #map-controls{flex-direction:column;align-items:flex-end}
+.driver.drive-view #map-controls button{min-width:90px}
+.driver.nav-expanded #navigation-card>.bar{justify-content:space-between}
+.driver.nav-expanded #navigation-card #map-title{font-size:16px}
+.driver.nav-expanded #navigation-card #nav-views{padding:4px 10px}
+.driver.nav-expanded #navigation-card #nav-views button{min-height:38px}
+.driver.nav-expanded #nav-destination h3{margin:0;font-size:17px}
+.driver.nav-expanded #nav-destination p,.driver.nav-expanded #nav-destination .schedule-chip,.driver.nav-expanded #nav-destination .time-badge{display:none!important}
+.driver.nav-expanded #nav-destination small{font-size:10px}
+.driver.nav-expanded #nav-destination{padding:7px 13px}
+.driver.nav-expanded #nav-live-summary{padding:8px 10px}
+.driver.nav-expanded #nav-live-summary strong{font-size:clamp(19px,5vw,29px)}
+.driver.nav-expanded #gps-help{flex:0 0 auto}
+.driver.nav-expanded #map-frame,.driver.nav-expanded #map{min-height:100px;height:auto}
+.driver.nav-expanded #nav-fullscreen{min-width:43px;min-height:43px}
+.driver.driving:not(.nav-expanded) #actions{display:flex!important}
+.driver.driving:not(.nav-expanded) #actions button:not([data-act="gps"]):not([data-act="gps-stop"]){display:none}
+.driver.driving:not(.nav-expanded) #metrics{display:grid!important}
+.driver.driving:not(.nav-expanded) .grid>article{display:block!important}
+.driver.driving:not(.nav-expanded) .grid>article .buttons{display:none}
+@media(max-width:700px){
+ #navigation-card>.bar{padding:10px 12px}
+ #nav-back{padding:8px 10px}
+ .driver.nav-expanded #map-title{font-size:14px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .driver.nav-expanded #navigation-card #gps{display:none}
+ #nav-status{padding:7px 13px}
+ #nav-views{padding:6px 10px;gap:5px}
+ #nav-views button{font-size:13px}
+ .driver.drive-view #map-frame #map{height:clamp(380px,60dvh,600px)}
+ .driver.nav-expanded.drive-view #map-frame #map{height:auto;min-height:100px}
+ #nav-speed{bottom:30px}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .driver.nav-expanded #navigation-card{display:flex;overflow:auto}
+ .driver.nav-expanded #map-frame{min-height:130px;flex:1}
+ .driver.nav-expanded #nav-live-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .driver.nav-expanded #nav-live-summary>div{display:grid;justify-content:start;padding:0 8px}
+ .driver.nav-expanded #navigation-card #nav-status{padding:4px 12px}
+ .driver.nav-expanded #nav-destination{display:none!important}
+}
+/* Reporting UI, responsive and easy to export. */
+.stats-toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px;padding:14px;background:white;border:1px solid var(--line);border-radius:14px}
+.stats-toolbar label{margin:0;max-width:180px;min-width:135px}
+.stats-toolbar button{min-height:45px}
+#stats-status{margin:9px 0 16px}
+#stats-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:12px 0 18px}
+#stats-metrics article{padding:17px;display:grid;gap:8px}
+#stats-metrics small{font-size:11px;letter-spacing:.35px}
+#stats-metrics strong{font-size:clamp(20px,3vw,31px);letter-spacing:-.7px;font-variant-numeric:tabular-nums}
+.stats-panels{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,.7fr);gap:16px;margin-bottom:16px;align-items:start}
+.stats-table-wrap{overflow:auto;max-height:520px}
+.stats-table{border-collapse:collapse;width:100%;font-size:13px;text-align:left;white-space:nowrap}
+.stats-table th,.stats-table td{padding:12px 14px;border-bottom:1px solid var(--line)}
+.stats-table th{position:sticky;top:0;background:#fff2df;color:#654019;font-size:12px;font-weight:700;z-index:1}
+.stats-table td:not(:first-child){font-variant-numeric:tabular-nums}
+.stats-table tbody tr:hover{background:#fffaf4}
+.stats-address{display:block;font-size:12px;color:var(--muted);max-width:270px;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.visit-count{background:#ffe5bd;padding:5px 9px;border-radius:8px}
+.stat-bar{position:relative;min-width:85px;overflow:hidden;border-radius:6px;background:#fff1df;padding:5px 7px;isolation:isolate}
+.stat-bar span{position:absolute;inset:0 auto 0 0;background:#ffb951;z-index:-1}
+#stats-services{padding:0 18px 13px}
+.stat-service{display:grid;grid-template-columns:1fr auto;gap:7px;margin:9px 0 16px;font-size:14px;font-weight:650}
+.stat-service>div{grid-column:1/-1;background:#f7ecdf;height:8px;border-radius:5px;overflow:hidden}
+.stat-service i{display:block;height:100%;background:#FF9200}
+.stats-note{margin-top:12px;font-size:12px}
+@media(max-width:850px){
+ #stats-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ #stats-metrics article{padding:12px}
+ .stats-panels{grid-template-columns:1fr}
+ .stats-toolbar label{max-width:none;min-width:120px}
+ .stats-toolbar button{flex:1}
+ #stats-export{flex-basis:100%}
+}

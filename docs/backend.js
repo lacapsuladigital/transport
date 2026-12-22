@@ -38,9 +38,9 @@ export async function api(url,data={}){
     return
   }
   const access=await token()
-  const names={state:'transport_state',history:'transport_history',action:'transport_action'}
+  const names={state:'transport_state',history:'transport_history',statistics:'transport_stats_page',action:'transport_action'}
   if(url==='calculate'||url==='config')return request('/functions/v1/transport-route',{action:url},access)
-  const result=await request('/rest/v1/rpc/'+names[url],url==='action'?{v:data}:{},access)
+  const result=await request('/rest/v1/rpc/'+names[url],url==='action'?{v:data}:url==='statistics'?data:{},access)
   return url==='state'?{...result,maps:MAPS_KEY}:result
 }
 

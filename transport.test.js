@@ -305,3 +305,36 @@ test('Routes API: la geometria completa de cada tram es retorna separada dels pa
   assert.equal(r.legs[0].line,'leg-polyline')
   assert.equal(r.line,'overview')
 })
+
+import {fetchStatistics,summarizeStatistics,statisticsSheets,localDay} from './docs/statistics.js'
+import {makeXlsx} from './docs/xlsx.js'
+test('Estadístiques: inclou tot l’historial, no només les 50 últimes rutes, sense duplicats',async()=>{
+  const all=Array.from({length:203},(_,i)=>({id:'id-'+i,closedAt:1000-i}))
+  const calls=[]
+  const result=await fetchStatistics(async cursor=>{calls.push(cursor);const start=cursor.p_before_id?all.findIndex(t=>t.id===cursor.p_before_id)+1:0;return all.slice(start,start+100)})
+  assert.equal(result.length,203)
+  assert.deepEqual(calls,[{},{p_before_closed:901,p_before_id:'id-99'},{p_before_closed:801,p_before_id:'id-199'}])
+  await assert.rejects(fetchStatistics(async()=>all.slice(0,100)),/Paginació/)
+})
+test('Estadístiques: calcula km i durades reals, agrupa clients per nom/adreça, filtra dates de Madrid',()=>{
+  const start=Date.parse('2026-12-20T08:00:00Z'),second=Date.parse('2026-12-21T08:00:00Z')
+  const s=summarizeStatistics([
+    {id:'a',start,end:start+3600000,meters:20000,returnedAt:start+3600000,stops:[{name:'CAFÈ A',address:'Carrer 1',done:start+120000,arrived:start+60000,task:'delivery'}]},
+    {id:'b',start:second,end:second+7200000,meters:40000,stops:[{name:'cafe a',address:'carrer 1',done:second+60000,task:'pickup'},{name:'Cafe A',address:'Carrer 2',done:second+120000,task:'delivery'},{name:'No fet',address:'Carrer 3',task:'pickup'}]}
+  ])
+  assert.equal(s.trips.length,2);assert.equal(s.meters,60000);assert.equal(s.meanMeters,30000);assert.equal(s.meanElapsed,5400000)
+  assert.equal(s.visits,3);assert.equal(s.customers.length,2);assert.equal(s.customers[0].visits,2);assert.equal(s.returns,1)
+  assert.deepEqual(s.tasks,{delivery:2,pickup:1,other:0,unknown:0})
+  assert.equal(summarizeStatistics(s.trips,'2026-12-21','2026-12-21').meters,40000)
+  assert.equal(localDay(Date.parse('2026-12-20T23:30:00Z')),'2026-12-21')
+  assert.deepEqual(statisticsSheets(s).map(x=>x.name),['Resum','Trajectes','Clients','Parades','Mesos'])
+})
+test('Excel: crea un fitxer XLSX amb valors numèrics i text escapats, inclosos noms que semblen fórmules',()=>{
+  const bytes=makeXlsx([{name:'Resum',rows:[['Nom','Km'],['=1+1',20.5],['A & B',42]]}])
+  assert.deepEqual([...bytes.slice(0,4)],[80,75,3,4])
+  const content=new TextDecoder().decode(bytes)
+  assert.match(content,/<t xml:space="preserve">=1\+1<\/t>/)
+  assert.match(content,/<v>20\.5<\/v>/)
+  assert.match(content,/A &amp; B/)
+  assert.match(content,/xl\/workbook\.xml/)
+})

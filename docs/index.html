@@ -4,10 +4,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#FF9200">
 <title>Transport · La Cápsula</title>
-<link rel="stylesheet" href="./style.css?v=gps-5">
+<link rel="stylesheet" href="./style.css?v=driver-6">
 <body>
 <header><div class="brand"><svg width="37" height="32" viewBox="0 0 42 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><path d="M3 22V5h22v17H13m13-12h7l6 8v5h-3M22 23h6M3 14h12"/><circle cx="9" cy="24" r="4"/><circle cx="32" cy="24" r="4"/></svg>Transport</div>
-<nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Llocs habituals</button><button data-tab="history">Historial</button></nav>
+<nav id="tabs" hidden><button data-tab="route">Ruta</button><button data-tab="places">Llocs habituals</button><button data-tab="history">Historial</button><button data-tab="statistics">Estadístiques</button></nav>
 <div id="session" hidden><span id="role"></span><select id="mode" aria-label="Mode d’ús" hidden><option value="local">Local</option><option value="driver">Conductor</option></select><button id="logout">Surt</button></div></header>
 <form id="login" hidden><small>LA CÁPSULA DIGITAL</small><h1>Accés de l’equip</h1><label>Correu electrònic<input type="email" autocomplete="username" id="email" required></label><label>Contrasenya<input type="password" autocomplete="current-password" id="password" required></label><button class="primary">Entra →</button></form>
 <main hidden>
@@ -18,15 +18,15 @@
 <div class="grid">
 <article><div class="bar"><h2>Parades</h2><span id="count"></span></div><div id="list"></div></article>
 <aside>
-<article id="navigation-card"><div class="bar"><h2 id="map-title">Furgoneta</h2><div class="nav-header-tools"><span id="gps"></span><button data-act="fullscreen" id="nav-fullscreen" aria-pressed="false" aria-label="Pantalla completa">⛶ <span>Pantalla completa</span></button></div></div>
-<div id="nav-views" hidden role="group" aria-label="Vista de navegació"><button data-act="nav-map" id="nav-map" aria-pressed="true">Mapa</button><button data-act="nav-steps" id="nav-steps" aria-pressed="false">Indicacions</button></div>
-<div id="nav-status" hidden role="status"></div>
+<article id="navigation-card"><div class="bar"><button data-act="nav-back" id="nav-back" hidden aria-label="Torna a la ruta">← Ruta</button><h2 id="map-title">Furgoneta</h2><div class="nav-header-tools"><span id="gps"></span><button data-act="fullscreen" id="nav-fullscreen" aria-pressed="false" aria-label="Pantalla completa">⛶ <span>Pantalla completa</span></button></div></div>
+<div id="nav-views" hidden role="group" aria-label="Vista de navegació"><button data-act="nav-map" id="nav-map" aria-pressed="true">Mapa</button><button data-act="nav-drive" id="nav-drive" aria-pressed="false">Indicacions</button><button data-act="nav-steps" id="nav-steps" aria-pressed="false">Girs i veu</button></div>
+<div id="nav-status" hidden role="status"></div><div id="gps-help" hidden><span id="gps-message"></span><button data-act="gps-retry" id="gps-retry" hidden>Activa GPS</button><button data-act="gps-stop" id="nav-gps-stop" hidden>Atura GPS</button></div>
 <div id="nav-guidance" hidden aria-live="polite">
   <div id="maneuver-icon" aria-hidden="true">↑</div><div><strong id="maneuver-distance">—</strong><p id="maneuver-instruction">Esperant el GPS</p></div>
 </div>
 <div class="map-frame" id="map-frame"><div id="map"><div class="empty">Google Maps · Pendent de configuració</div></div>
 <div id="nav-speed" hidden><strong id="speed-value">—</strong><span>km/h GPS</span></div>
-<div id="map-controls" hidden><button data-act="orientation" id="orientation" aria-label="Orientació del mapa" title="Orientació del mapa">↑ Rumb</button><button data-act="follow" id="follow">Centra el GPS</button></div></div>
+<div id="map-controls" hidden><button data-act="orientation" id="orientation" aria-label="Orientació del mapa" title="Orientació del mapa">↑ Rumb</button><button data-act="overview" id="map-overview">Vista general</button><button data-act="follow" id="follow">◎ Centra GPS</button></div></div>
 <div id="voice-controls" hidden><button data-act="voice" id="voice" aria-pressed="false">Veu: desactivada</button><span>Indicacions de Google Maps</span></div><div id="nav-live-summary" hidden><div><small>Temps restant</small><strong id="nav-time">—</strong></div><div><small>Distància</small><strong id="nav-distance">—</strong></div><div><small>Arribada</small><strong id="nav-eta">—</strong></div></div><div id="nav-destination" hidden></div>
 <div id="info"></div><footer class="map-terms">Google Maps · <a href="https://maps.google.com/help/terms_maps/" target="_blank" rel="noopener">Condicions</a> · <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Privadesa</a></footer></article>
 <article id="camera"><div class="bar"><h2>Càmera</h2><button id="toggle"></button></div>
@@ -36,6 +36,14 @@
 </section>
 <section id="places" hidden><input type="search" placeholder="Cerca per nom, adreça o contacte" id="search"><div class="places-layout"><article id="places-map-card"><div class="bar"><h2>Mapa de llocs habituals</h2><button data-act="cancelPin" id="places-pin-cancel" hidden>Cancel·la</button></div><div id="places-map"><div class="empty">Google Maps · Pendent de configuració</div></div><div id="places-map-status" role="status">Esperant el mapa…</div></article><div id="cards"></div></div></section>
 <section id="history" hidden></section>
+<section id="statistics" hidden>
+  <div class="stats-toolbar"><label>Des de<input id="stats-from" type="date"></label><label>Fins a<input id="stats-to" type="date"></label><button data-act="stats-all">Tot l’historial</button><button data-act="stats-refresh">Actualitza</button><button data-act="stats-export" class="primary" id="stats-export">↓ Descarrega Excel</button></div>
+  <p id="stats-status" role="status"></p>
+  <div id="stats-content" hidden><div id="stats-metrics"></div>
+  <div class="stats-panels"><article><div class="bar"><h2>Activitat mensual</h2></div><div id="stats-months" class="stats-table-wrap"></div></article><article><div class="bar"><h2>Tipus de servei</h2></div><div id="stats-services"></div></article></div>
+  <article class="stats-clients"><div class="bar"><h2>Clients més habituals</h2><span id="stats-client-count"></span></div><div id="stats-customers" class="stats-table-wrap"></div></article>
+  <p class="stats-note">Rutes tancades. Distància GPS registrada; temps entre inici i tancament, incloses esperes i serveis. Els clients s’agrupen per nom i adreça.</p></div>
+</section>
 </main>
 <dialog><form id="edit">
 <div class="bar"><h2 id="heading"></h2><button type="button" id="close" aria-label="Tanca">✕</button></div>
@@ -75,5 +83,5 @@
 <button class="primary" id="submit">Desa</button>
 </form></dialog>
 <div id="toast" role="status" hidden></div>
-<script type="module" src="./app.js?v=gps-5"></script>
+<script type="module" src="./app.js?v=driver-6"></script>
 </body></html>
