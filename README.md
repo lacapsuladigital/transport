@@ -6,7 +6,7 @@ Aplicación de gestión de una furgoneta. Arquitectura actual: **GitHub Pages + 
 
 ### 1. GitHub Pages
 
-En [Settings → Pages](https://github.com/lacapsuladigital/transport/settings/pages), elige **Deploy from a branch**, rama **main**, carpeta **/docs** y guarda. La dirección prevista es https://lacapsuladigital.github.io/transport/. Comprueba que HTTPS esté activado.
+En [Settings → Pages](https://github.com/lacapsuladigital/transport/settings/pages), elige **Deploy from a branch**, rama **main**, carpeta **/docs** y guarda. La carpeta raíz también funciona mediante un enlace de apertura a /docs/. La dirección de entrada es https://lacapsuladigital.github.io/transport/. Comprueba que HTTPS esté activado.
 
 ### 2. Supabase
 
