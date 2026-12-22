@@ -34,7 +34,7 @@ export async function api(url,data={}){
     return
   }
   if(url==='logout'){
-    try{await request('/auth/v1/logout',{},await token())}finally{store(null)}
+    try{await request('/auth/v1/logout?scope=local',{},await token())}finally{store(null)}
     return
   }
   const access=await token()

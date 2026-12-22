@@ -1,3 +1,4 @@
+import {effectiveMode} from './mode.js'
 import {api,signedIn,clearSession,CameraChannel} from './backend.js'
 const $=s=>document.querySelector(s)
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -5,7 +6,10 @@ const clock=t=>new Date(t).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-
 const day=t=>new Date(t).toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'})
 const duration=ms=>Math.floor(ms/3600000)+' h '+Math.floor(ms/60000%60)+' min'
 const km=m=>(m/1000).toFixed(2).replace('.',',')+' km'
-let state,local,tab='route',watch=null,stream,viewing=false,latest=0,toastTimer
+let state,local,tab='route',watch=null,stream,viewing=false,latest=0,toastTimer,modeChanging=false
+let preferredMode=sessionStorage.getItem('transport-mode')
+const device=sessionStorage.getItem('transport-device')||crypto.randomUUID()
+sessionStorage.setItem('transport-device',device)
 function notify(message){
   const el=$('dialog').open?$('#edit'):document.body
   el.append($('#toast'))
@@ -31,7 +35,12 @@ async function sync(){
       configLoading=true
       api('config').then(c=>{mapsKey=c.maps||'';if(state&&mapsKey){state.maps=mapsKey;render()}}).catch(()=>{}).finally(()=>configLoading=false)
     }
-    local=state.role==='local'
+    const mode=effectiveMode(state.role,preferredMode,matchMedia('(max-width: 700px)').matches)
+    if(local!==undefined&&local!==(mode==='local')){stopMedia();tab='route'}
+    local=mode==='local'
+    $('#mode').hidden=state.role!=='team'
+    $('#mode').value=mode
+    $('#role').hidden=state.role==='team'
     $('#login').hidden=true
     $('main').hidden=$('#session').hidden=false
     $('#tabs').hidden=!local
@@ -46,7 +55,7 @@ async function sync(){
       stopMedia();clearSession();state=null;$('main').hidden=$('#session').hidden=$('#tabs').hidden=true
       $('#login').hidden=false
     }else if(!state)$('#login').hidden=false
-    else $('#role').textContent='Sin conexión'
+    else {$('#role').hidden=false;$('#role').textContent='Sin conexión'}
     if(e.message!=='Inicia sesión')notify(e.message)
   }finally{syncing=false}
 }
@@ -55,7 +64,29 @@ $('#login').onsubmit=async e=>{
   try{await api('login',{email:$('#email').value,password:$('#password').value});$('#password').value='';await sync()}
   catch(e){notify(e.message)}
 }
-$('#logout').onclick=async()=>{stopMedia();await api('logout',{}).catch(()=>{});location.reload()}
+$('#logout').onclick=async()=>{
+  const sharing=watch!==null
+  stopMedia()
+  if(sharing&&state?.trip?.start&&!state.trip.end)await action('pause',{device}).catch(()=>{})
+  await api('logout',{}).catch(()=>{});location.reload()
+}
+$('#mode').onchange=async e=>{
+  if(state?.role!=='team'||modeChanging)return
+  const next=effectiveMode('team',e.target.value)
+  if(local===(next==='local'))return
+  modeChanging=true;$('#mode').disabled=true
+  try{
+    const sharing=watch!==null
+    stopMedia()
+    if(sharing&&state.trip.start&&!state.trip.end)await action('pause',{device}).catch(()=>{})
+    preferredMode=next;sessionStorage.setItem('transport-mode',next)
+    $('#mode').value=next
+    local=next==='local';tab='route'
+    if($('dialog').open)$('dialog').close()
+    $('#tabs').hidden=!local;$('#role').hidden=true
+    render()
+  }finally{modeChanging=false;$('#mode').disabled=false}
+}
 const action=(action,data={})=>api('action',{trip:state.trip.id,...data,action})
 const btn=(a,t,id='',cls='')=>'<button class="'+cls+'" data-act="'+a+'" data-id="'+id+'">'+t+'</button>'
 function details(s){
@@ -167,7 +198,7 @@ document.onclick=async e=>{
     b.disabled=true
     if(a==='gps'){
       if(watch===null)startGPS()
-      else{stopGPS();await action('pause')}
+      else{stopGPS();await action('pause',{device})}
     }else await action(a,{id})
     await sync()
   }catch(error){notify(error.message)}
@@ -177,10 +208,10 @@ let last=0
 function startGPS(){
   if(!navigator.geolocation)throw Error('GPS no disponible. Usa HTTPS.')
   watch=navigator.geolocation.watchPosition(({coords})=>{
-    if(Date.now()-last<5000)return
+    if(local||watch===null||Date.now()-last<5000)return
     last=Date.now()
     const {latitude:lat,longitude:lng,accuracy}=coords
-    action('gps',{lat,lng,accuracy}).catch(e=>notify(e.message))
+    action('gps',{lat,lng,accuracy,device}).catch(e=>{if(e.message.includes('Otro dispositivo')){stopGPS();render()}notify(e.message)})
   },e=>{notify(e.message);if(e.code===1){stopGPS();render()}},{enableHighAccuracy:true,maximumAge:2000,timeout:20000})
 }
 function stopGPS(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;last=0}
@@ -222,8 +253,9 @@ function draw(){
 }
 
 const video=$('video'),canvas=document.createElement('canvas'),feed=$('#feed')
-let channel,requestedAt=0,frameAt=0,startedView=0,lastRequest=0
+let channel,requestedAt=0,frameAt=0,startedView=0,lastRequest=0,cameraGeneration=0
 function stopCamera(){
+  cameraGeneration++
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.hidden=true}
   channel?.stop();channel=null;viewing=false;requestedAt=frameAt=0
   feed.hidden=true;feed.removeAttribute('src')
@@ -231,7 +263,7 @@ function stopCamera(){
 function stopMedia(){stopGPS();stopCamera()}
 function joinCamera(){
   channel?.stop()
-  channel=new CameraChannel(state.trip.id,state.role,(event,payload)=>{
+  channel=new CameraChannel(state.trip.id,local?'local':'driver',(event,payload)=>{
     if(!local&&stream&&event==='view')requestedAt=Date.now()
     if(local&&viewing&&event==='frame'&&typeof payload?.jpg==='string'&&payload.jpg.startsWith('data:image/jpeg;base64,')&&payload.jpg.length<45000){
       feed.src=payload.jpg;feed.hidden=false;frameAt=Date.now()
@@ -247,7 +279,10 @@ $('#toggle').onclick=async()=>{
     if(local){viewing=true;startedView=Date.now()}
     else{
       if(!navigator.mediaDevices)throw Error('Cámara no disponible. Usa HTTPS.')
-      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:480}},audio:false})
+      const generation=++cameraGeneration
+      const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:480}},audio:false})
+      if(generation!==cameraGeneration||local||!state||state.trip.end){media.getTracks().forEach(t=>t.stop());return}
+      stream=media
       video.srcObject=stream;video.hidden=false
       stream.getVideoTracks()[0].onended=()=>{stopCamera();render()}
       await video.play()

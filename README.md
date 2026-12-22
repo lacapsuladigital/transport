@@ -14,18 +14,16 @@ El proyecto compartido con Llegenda conserva su ID. Transport utiliza un esquema
 
 En un proyecto nuevo se instala `supabase/setup.sql` y se despliega `supabase/functions/transport-route` con verificación JWT. En el proyecto compartido, el esquema y la función ya se desplegaron.
 
-Crea dos usuarios en Authentication → Users → Add user → Create user (correo y contraseña, confirmar correo desde el panel). Añade los dos correos en esta consulta en SQL Editor:
+Crea **un usuario de equipo** en Authentication → Users → Add user → Create user (correo y contraseña, confirmar correo desde el panel). Añade su correo en esta consulta en SQL Editor:
 
 ```sql
 insert into transport_private.members(user_id, role)
-select id, 'local' from auth.users where email = 'CORREO_LOCAL'
-union all
-select id, 'driver' from auth.users where email = 'CORREO_CONDUCTOR'
+select id, 'team' from auth.users where email = 'CORREO_EQUIPO'
 on conflict(user_id) do update set role=excluded.role;
 select role,count(*) from transport_private.members group by role;
 ```
 
-Deben aparecer ambos roles. Solo los usuarios incluidos en esta tabla pueden acceder a Transport. No hace falta cambiar la configuración de autenticación de Llegenda.
+Debe aparecer el rol team. El mismo acceso se puede usar en varios dispositivos y cada pantalla tiene un selector Local / Conductor. También se permiten cuentas de equipo adicionales y, por compatibilidad, cuentas de rol fijo local o driver. Solo los usuarios incluidos en esta tabla pueden acceder a Transport. No hace falta cambiar la configuración de autenticación de Llegenda. En instalaciones anteriores, aplica la actualización `supabase/team-access.sql` una sola vez (ya instalada en el proyecto compartido).
 
 ### 3. Google Maps
 
@@ -44,11 +42,11 @@ La función obtiene las claves desde Supabase y entrega la clave de navegador ú
 ## Funcionamiento
 
 - Ambos perfiles reciben los cambios mediante consultas a Supabase cada tres segundos. Los datos se guardan en Postgres. El perfil del local gestiona las paradas, los frecuentados y el historial; el conductor puede empezar el recorrido, compartir el GPS y marcar las entregas.
-- El GPS se envía hasta una vez cada cinco segundos y el servidor descarta saltos. Los kilómetros recorridos son estimaciones, no odómetro.
+- El GPS se envía hasta una vez cada cinco segundos y el servidor descarta saltos. Solo un dispositivo puede compartir GPS por ruta a la vez; tras detenerlo o pasar 30 segundos sin señal puede tomar el relevo otro móvil. Los kilómetros recorridos son estimaciones, no odómetro.
 - Google recalcula el itinerario al cambiar las paradas y cada dos minutos durante el viaje, cuando al menos un perfil está conectado. Solo se concede un cálculo simultáneo. Compara hasta seis destinos finales y ordena las paradas intermedias teniendo en cuenta el tráfico. Si hay más de seis, fija la última pendiente para reducir consultas. La optimización no garantiza un óptimo global. Waze abre la navegación por destino; no ofrece un feed público de rutas y tiempos para combinarlo con Google.
 - La cámara se activa desde el móvil, sin audio. El local solicita una vista de cinco minutos. Se envían imágenes JPEG de baja resolución, hasta una por segundo y solo cuando el local solicita verlas, mediante dos canales privados de Supabase Realtime. No se almacenan ni se reproducen imágenes antiguas. La señal puede pausarse cuando no hay conexión. El modo ahorra datos, pero depende de las cuotas y cobertura. No es vídeo de 30 fps.
 - Mantén la web abierta y la pantalla activa en el teléfono: iOS/Android pueden detener GPS y cámara cuando se bloquea el móvil o se cambia de aplicación. Usa los controles en parado.
-- Las sesiones Auth se guardan en la pestaña del navegador. Antes de trabajar con datos reales, informa al conductor, revisa acceso, retención, backups y borrado. El historial conserva hasta 50 rutas en la vista, aunque se guardan todas en base de datos. No hay purga automática.
+- Las sesiones Auth y el modo de uso se guardan en la pestaña del navegador. Cerrar sesión en un dispositivo no desconecta el resto. Con una cuenta compartida, no se puede atribuir cada acción a una persona concreta. Antes de trabajar con datos reales, informa al conductor, revisa acceso, retención, backups y borrado. El historial conserva hasta 50 rutas en la vista, aunque se guardan todas en base de datos. No hay purga automática.
 
 ## Verificaciones
 

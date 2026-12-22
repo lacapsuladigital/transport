@@ -61,4 +61,15 @@ test('Cliente Supabase: autenticación, RPC y dos canales de cámara privados',a
   channel.stop()
   await api('logout')
   assert.equal(signedIn(),false)
+  assert.ok(calls.at(-1).url.endsWith('/auth/v1/logout?scope=local'))
+})
+
+import {effectiveMode} from './docs/mode.js'
+test('La cuenta team puede seleccionar cualquiera de los dos modos',()=>{
+  assert.equal(effectiveMode('team',null,false),'local')
+  assert.equal(effectiveMode('team',null,true),'driver')
+  assert.equal(effectiveMode('team','local',true),'local')
+  assert.equal(effectiveMode('team','driver',false),'driver')
+  assert.equal(effectiveMode('driver','local'),'driver')
+  assert.equal(effectiveMode('local','driver'),'local')
 })

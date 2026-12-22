@@ -78,3 +78,6 @@ main{margin:20px auto}
 .buttons>*{min-height:44px}
 aside{position:static}
 }
+
+#mode{width:auto;margin:0;padding:8px 10px;color:white;background:#28443e;border:1px solid #426059;cursor:pointer;font-size:14px}
+#mode option{color:#122d29;background:white}
